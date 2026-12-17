@@ -1,0 +1,67 @@
+{
+  "model_version": "wintersignal-xgb-v1",
+  "data_source": "synthetic_demo",
+  "feature_order": [
+    "location_id",
+    "product_id",
+    "cold_severity",
+    "fog_density",
+    "temperature_c",
+    "available_stock",
+    "base_demand",
+    "lead_time_hours",
+    "route_disruption_active",
+    "day_of_week",
+    "is_weekend"
+  ],
+  "category_maps": {
+    "location_id": {
+      "Town A": 0,
+      "Town B": 1,
+      "Town C": 2
+    },
+    "product_id": {
+      "thermal_blankets": 0,
+      "heating_oil": 1,
+      "winter_rations": 2,
+      "medicine_kits": 3
+    }
+  },
+  "split": {
+    "method": "chronological_70_15_15",
+    "total_rows": 15000,
+    "train_rows": 10500,
+    "val_rows": 2250,
+    "test_rows": 2250
+  },
+  "best_iteration": 580,
+  "uncertainty_std": 5.8392,
+  "val_metrics": {
+    "xgboost": {
+      "mae": 4.3756,
+      "rmse": 5.8379,
+      "r2": 0.9944
+    }
+  },
+  "test_metrics": {
+    "baseline": {
+      "mae": 42.4364,
+      "rmse": 60.0656,
+      "r2": 0.5513
+    },
+    "xgboost": {
+      "mae": 4.4174,
+      "rmse": 5.9543,
+      "r2": 0.9956
+    }
+  },
+  "monotonicity_check": {
+    "0.0": 240.21,
+    "0.5": 306.21,
+    "0.9": 477.78
+  },
+  "risk_thresholds": {
+    "medium_shortage_ratio_gt": 0.0,
+    "high_shortage_ratio_gt": 0.22
+  }
+}
