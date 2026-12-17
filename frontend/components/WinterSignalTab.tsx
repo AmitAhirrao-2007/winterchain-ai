@@ -11,10 +11,20 @@ import {
   YAxis,
 } from "recharts";
 import { formatProductName } from "@/lib/api";
-import type { RiskLevel, TownRollup } from "@/lib/types";
+import type {
+  OptimizePlanResponse,
+  RiskLevel,
+  ScenarioData,
+  TownRollup,
+} from "@/lib/types";
+import { RiskRouteMap } from "./RiskRouteMap";
 
 interface WinterSignalTabProps {
+  scenario: ScenarioData | null;
   townRollups: TownRollup[];
+  planData: OptimizePlanResponse | null;
+  routeDisruptionActive: boolean;
+  vehicleCapacityFactor: number;
   products: string[];
   selectedProduct: string;
   onSelectProduct: (productId: string) => void;
@@ -67,7 +77,11 @@ function CustomChartTooltip({ active, payload, label }: ChartTooltipProps) {
 }
 
 export function WinterSignalTab({
+  scenario,
   townRollups,
+  planData,
+  routeDisruptionActive,
+  vehicleCapacityFactor,
   products,
   selectedProduct,
   onSelectProduct,
@@ -239,6 +253,16 @@ export function WinterSignalTab({
           </table>
         </div>
       </div>
+
+      {/* Interactive SVG Risk & Route Map */}
+      <RiskRouteMap
+        scenario={scenario}
+        townRollups={townRollups}
+        planData={planData}
+        routeDisruptionActive={routeDisruptionActive}
+        vehicleCapacityFactor={vehicleCapacityFactor}
+        selectedProduct={selectedProduct}
+      />
 
       {/* Charts Grid */}
       <div className="grid grid-cols-1 xl:grid-cols-5 gap-4">

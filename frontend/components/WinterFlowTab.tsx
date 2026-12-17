@@ -3,11 +3,13 @@
 import { useId } from "react";
 import { AlertTriangle, ArrowRight, CheckCircle2, Truck } from "lucide-react";
 import { formatProductName } from "@/lib/api";
-import type { OptimizePlanResponse, ScenarioData } from "@/lib/types";
+import type { OptimizePlanResponse, ScenarioData, TownRollup } from "@/lib/types";
+import { RiskRouteMap } from "./RiskRouteMap";
 
 interface WinterFlowTabProps {
   planData: OptimizePlanResponse | null;
   scenario: ScenarioData | null;
+  townRollups: TownRollup[];
   routeDisruptionActive: boolean;
   vehicleCapacityFactor: number;
   loading: boolean;
@@ -16,6 +18,7 @@ interface WinterFlowTabProps {
 export function WinterFlowTab({
   planData,
   scenario,
+  townRollups,
   routeDisruptionActive,
   vehicleCapacityFactor,
   loading,
@@ -187,6 +190,16 @@ export function WinterFlowTab({
           </span>
         </div>
       )}
+
+      {/* Compact Corridor & Allocation Map Preview */}
+      <RiskRouteMap
+        scenario={scenario}
+        townRollups={townRollups}
+        planData={planData}
+        routeDisruptionActive={routeDisruptionActive}
+        vehicleCapacityFactor={vehicleCapacityFactor}
+        compact
+      />
 
       {/* Shipment Matrix Table */}
       <div className="bg-[#FFFFFF] border border-[#F3D1D7] rounded-lg overflow-hidden">

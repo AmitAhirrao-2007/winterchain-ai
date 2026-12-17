@@ -1,0 +1,194 @@
+{
+  "scenario_id": "mild_baseline",
+  "name": "Mild Winter Baseline Operations",
+  "description": "Routine early-winter conditions with clear corridors, full fleet availability, and healthy downstream safety buffers.",
+  "data_source": "synthetic_demo",
+  "timestamp": "2026-01-10T06:00:00Z",
+  "products": [
+    "thermal_blankets",
+    "heating_oil",
+    "winter_rations",
+    "medicine_kits"
+  ],
+  "weather": {
+    "cold_severity": 0.25,
+    "fog_density": 0.15,
+    "temperature_c": 4.0,
+    "route_disruption_active": false,
+    "vehicle_capacity_factor": 1.0
+  },
+  "warehouses": [
+    {
+      "warehouse_id": "WH-North",
+      "name": "North Ridge Depot",
+      "lat": 46.5436,
+      "lon": -87.3954,
+      "available_stock": {
+        "thermal_blankets": 760,
+        "heating_oil": 1120,
+        "winter_rations": 890,
+        "medicine_kits": 410
+      },
+      "dispatch_cost_per_unit": 2.5
+    },
+    {
+      "warehouse_id": "WH-Central",
+      "name": "Central Valley Hub",
+      "lat": 45.8174,
+      "lon": -86.2452,
+      "available_stock": {
+        "thermal_blankets": 920,
+        "heating_oil": 1280,
+        "winter_rations": 1040,
+        "medicine_kits": 520
+      },
+      "dispatch_cost_per_unit": 2.1
+    }
+  ],
+  "locations": [
+    {
+      "location_id": "Town A",
+      "name": "Town A (Frostbite Creek)",
+      "priority": "High",
+      "priority_weight": 3,
+      "lat": 46.7867,
+      "lon": -88.4582,
+      "lead_time_hours": 10.0,
+      "current_stock": {
+        "thermal_blankets": 210,
+        "heating_oil": 310,
+        "winter_rations": 240,
+        "medicine_kits": 95
+      },
+      "base_demand": {
+        "thermal_blankets": 140,
+        "heating_oil": 210,
+        "winter_rations": 165,
+        "medicine_kits": 65
+      },
+      "warehouse_routes": {
+        "WH-North": {
+          "distance_km": 92.0,
+          "cost_per_unit": 4.2,
+          "travel_time_hours": 2.1,
+          "disrupted": false
+        },
+        "WH-Central": {
+          "distance_km": 198.0,
+          "cost_per_unit": 7.8,
+          "travel_time_hours": 4.2,
+          "disrupted": false
+        }
+      }
+    },
+    {
+      "location_id": "Town B",
+      "name": "Town B (Pine Hollow)",
+      "priority": "Medium",
+      "priority_weight": 2,
+      "lat": 46.1248,
+      "lon": -86.9615,
+      "lead_time_hours": 6.0,
+      "current_stock": {
+        "thermal_blankets": 175,
+        "heating_oil": 245,
+        "winter_rations": 205,
+        "medicine_kits": 80
+      },
+      "base_demand": {
+        "thermal_blankets": 110,
+        "heating_oil": 150,
+        "winter_rations": 130,
+        "medicine_kits": 50
+      },
+      "warehouse_routes": {
+        "WH-North": {
+          "distance_km": 68.0,
+          "cost_per_unit": 3.1,
+          "travel_time_hours": 1.4,
+          "disrupted": false
+        },
+        "WH-Central": {
+          "distance_km": 74.0,
+          "cost_per_unit": 3.3,
+          "travel_time_hours": 1.6,
+          "disrupted": false
+        }
+      }
+    },
+    {
+      "location_id": "Town C",
+      "name": "Town C (Snowcrest Ridge)",
+      "priority": "High",
+      "priority_weight": 3,
+      "lat": 46.9921,
+      "lon": -86.1034,
+      "lead_time_hours": 12.0,
+      "current_stock": {
+        "thermal_blankets": 195,
+        "heating_oil": 295,
+        "winter_rations": 225,
+        "medicine_kits": 90
+      },
+      "base_demand": {
+        "thermal_blankets": 130,
+        "heating_oil": 195,
+        "winter_rations": 150,
+        "medicine_kits": 60
+      },
+      "warehouse_routes": {
+        "WH-North": {
+          "distance_km": 138.0,
+          "cost_per_unit": 6.4,
+          "travel_time_hours": 3.1,
+          "disrupted": false
+        },
+        "WH-Central": {
+          "distance_km": 146.0,
+          "cost_per_unit": 5.9,
+          "travel_time_hours": 3.0,
+          "disrupted": false
+        }
+      }
+    }
+  ],
+  "vehicles": [
+    {
+      "vehicle_id": "TRK-01",
+      "home_warehouse": "WH-North",
+      "base_capacity": 600,
+      "effective_capacity": 600,
+      "winter_equipped": true
+    },
+    {
+      "vehicle_id": "TRK-02",
+      "home_warehouse": "WH-North",
+      "base_capacity": 500,
+      "effective_capacity": 500,
+      "winter_equipped": false
+    },
+    {
+      "vehicle_id": "TRK-03",
+      "home_warehouse": "WH-Central",
+      "base_capacity": 700,
+      "effective_capacity": 700,
+      "winter_equipped": true
+    },
+    {
+      "vehicle_id": "TRK-04",
+      "home_warehouse": "WH-Central",
+      "base_capacity": 650,
+      "effective_capacity": 650,
+      "winter_equipped": true
+    }
+  ],
+  "route_constraints": {
+    "max_route_hours": 8.0,
+    "min_priority_fulfillment_ratio": {
+      "High": 0.9,
+      "Medium": 0.75,
+      "Low": 0.5
+    },
+    "avoid_disrupted_routes_without_winter_gear": true
+  }
+}

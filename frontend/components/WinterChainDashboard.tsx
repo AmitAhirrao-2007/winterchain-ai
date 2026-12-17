@@ -18,7 +18,7 @@ import type {
   WhatIfControls,
 } from "@/lib/types";
 import { ApprovalAuditTab } from "./ApprovalAuditTab";
-import { ControlRail } from "./ControlRail";
+import { ControlRail, type ScenarioPresetId } from "./ControlRail";
 import { KpiStrip } from "./KpiStrip";
 import { WinterFlowTab } from "./WinterFlowTab";
 import { WinterSignalTab } from "./WinterSignalTab";
@@ -49,6 +49,9 @@ export function WinterChainDashboard() {
   const [backendError, setBackendError] = useState<string | null>(null);
 
   const [scenario, setScenario] = useState<ScenarioData | null>(null);
+  const [activePresetId, setActivePresetId] =
+    useState<ScenarioPresetId>("default_cold_snap");
+  const [isSwitchingPreset, setIsSwitchingPreset] = useState<boolean>(false);
   const [controls, setControls] = useState<WhatIfControls>(DEFAULT_CONTROLS);
   const [defaultControls, setDefaultControls] =
     useState<WhatIfControls>(DEFAULT_CONTROLS);
@@ -65,7 +68,8 @@ export function WinterChainDashboard() {
     text: string;
   } | null>(null);
   const [approvedAt, setApprovedAt] = useState<string | null>(null);
-  const [lastEvaluatedAt, setLastEvaluatedAt] = useState<string | null>(null);
+  const [responseTimeMs, setResponseTimeMs] = useState<number | null>(null);
+  const [lastUpdatedAt, setLastUpdatedAt] = useState<string | null>(null);
   const [evaluatedControls, setEvaluatedControls] =
     useState<WhatIfControls>(DEFAULT_CONTROLS);
 
@@ -73,33 +77,33 @@ export function WinterChainDashboard() {
     async (activeScenario: ScenarioData, activeControls: WhatIfControls) => {
       setIsRunning(true);
       setBackendError(null);
-      const startedAt = Date.now();
       try {
-        const [healthRes, riskRes] = await Promise.all([
-          getHealth(),
-          estimateRisk(activeScenario, activeControls),
-        ]);
-        setHealth(healthRes);
-        setBackendOnline(healthRes.status === "ok");
-        setRiskData(riskRes);
+        const t0 = performance.now();
+        const riskRes = await estimateRisk(activeScenario, activeControls);
         const planRes = await optimizePlan(
           activeScenario,
           riskRes.estimates,
           activeControls
         );
-        const elapsed = Date.now() - startedAt;
-        if (elapsed < 220) {
-          await new Promise((r) => setTimeout(r, 220 - elapsed));
-        }
+        const elapsedMs = Math.round(performance.now() - t0);
+
+        setRiskData(riskRes);
         setPlanData(planRes);
         setEvaluatedControls(activeControls);
-        setLastEvaluatedAt(
+        setResponseTimeMs(elapsedMs);
+        setLastUpdatedAt(
           new Date().toLocaleTimeString(undefined, {
-            hour: "2-digit",
+            hour: "numeric",
             minute: "2-digit",
-            second: "2-digit",
           })
         );
+        setBackendOnline(true);
+
+        const healthRes = await getHealth().catch(() => null);
+        if (healthRes) {
+          setHealth(healthRes);
+          setBackendOnline(healthRes.status === "ok");
+        }
       } catch (err) {
         setBackendOnline(false);
         setBackendError(
@@ -126,13 +130,22 @@ export function WinterChainDashboard() {
       route_disruption_active: scenarioRes.weather.route_disruption_active,
       temperature_c: scenarioRes.weather.temperature_c,
     };
+    const t0 = performance.now();
     const riskRes = await estimateRisk(scenarioRes, initialControls);
     const planRes = await optimizePlan(
       scenarioRes,
       riskRes.estimates,
       initialControls
     );
-    return { healthRes, scenarioRes, initialControls, riskRes, planRes };
+    const elapsedMs = Math.round(performance.now() - t0);
+    return {
+      healthRes,
+      scenarioRes,
+      initialControls,
+      riskRes,
+      planRes,
+      elapsedMs,
+    };
   }, []);
 
   const bootstrap = useCallback(async () => {
@@ -148,11 +161,11 @@ export function WinterChainDashboard() {
       setRiskData(data.riskRes);
       setPlanData(data.planRes);
       setEvaluatedControls(data.initialControls);
-      setLastEvaluatedAt(
+      setResponseTimeMs(data.elapsedMs);
+      setLastUpdatedAt(
         new Date().toLocaleTimeString(undefined, {
-          hour: "2-digit",
+          hour: "numeric",
           minute: "2-digit",
-          second: "2-digit",
         })
       );
     } catch (err) {
@@ -180,11 +193,11 @@ export function WinterChainDashboard() {
         setRiskData(data.riskRes);
         setPlanData(data.planRes);
         setEvaluatedControls(data.initialControls);
-        setLastEvaluatedAt(
+        setResponseTimeMs(data.elapsedMs);
+        setLastUpdatedAt(
           new Date().toLocaleTimeString(undefined, {
-            hour: "2-digit",
+            hour: "numeric",
             minute: "2-digit",
-            second: "2-digit",
           })
         );
         setBackendError(null);
@@ -227,6 +240,37 @@ export function WinterChainDashboard() {
     setApprovedAt(null);
     if (scenario) {
       await runEvaluation(scenario, defaultControls);
+    }
+  };
+
+  const handleSelectPreset = async (presetId: ScenarioPresetId) => {
+    setIsSwitchingPreset(true);
+    setBackendError(null);
+    setApprovedAt(null);
+    setAlertFeedback(null);
+    try {
+      const nextScenario = await getScenario(presetId);
+      const nextControls: WhatIfControls = {
+        cold_severity: nextScenario.weather.cold_severity,
+        fog_density: nextScenario.weather.fog_density,
+        vehicle_capacity_factor: nextScenario.weather.vehicle_capacity_factor,
+        route_disruption_active: nextScenario.weather.route_disruption_active,
+        temperature_c: nextScenario.weather.temperature_c,
+      };
+      setActivePresetId(presetId);
+      setScenario(nextScenario);
+      setControls(nextControls);
+      setDefaultControls(nextControls);
+      await runEvaluation(nextScenario, nextControls);
+    } catch (err) {
+      setBackendOnline(false);
+      setBackendError(
+        err instanceof Error
+          ? err.message
+          : `Failed to load scenario preset '${presetId}'.`
+      );
+    } finally {
+      setIsSwitchingPreset(false);
     }
   };
 
@@ -385,6 +429,14 @@ export function WinterChainDashboard() {
                 : "API Offline"}
             </span>
 
+            {/* Live Latency Pill */}
+            <span className="inline-flex items-center rounded-full border border-[#F3D1D7] bg-[#FFF7F8] px-2.5 py-1 text-[11.5px] font-medium text-[#4C0519] tabular-nums">
+              Latency:{" "}
+              {backendOnline === false || responseTimeMs === null
+                ? "—"
+                : `${responseTimeMs} ms`}
+            </span>
+
             {/* Quiet Synthetic Demo Pill */}
             <span className="hidden xs:inline-flex sm:inline-flex items-center rounded-full border border-[#F3D1D7] bg-[#FFF7F8] px-2.5 py-1 text-[11.5px] font-medium text-[#7F5560]">
               Synthetic Demo Data
@@ -437,6 +489,10 @@ export function WinterChainDashboard() {
           {/* Left Sticky Control Rail */}
           <ControlRail
             controls={controls}
+            activePresetId={activePresetId}
+            isModifiedPreset={canReset}
+            isSwitchingPreset={isSwitchingPreset}
+            onSelectPreset={(presetId) => void handleSelectPreset(presetId)}
             onChange={handleControlsChange}
             onRun={() => void handleRun()}
             onReset={() => void handleReset()}
@@ -446,7 +502,8 @@ export function WinterChainDashboard() {
             alertFeedback={alertFeedback}
             canReset={canReset}
             hasPendingChanges={hasPendingChanges}
-            lastEvaluatedAt={lastEvaluatedAt}
+            responseTimeMs={responseTimeMs}
+            lastUpdatedAt={lastUpdatedAt}
           />
 
           {/* Main Operational Column */}
@@ -502,7 +559,11 @@ export function WinterChainDashboard() {
                   hidden={activeTab !== "wintersignal"}
                 >
                   <WinterSignalTab
+                    scenario={scenario}
                     townRollups={townRollups}
+                    planData={planData}
+                    routeDisruptionActive={controls.route_disruption_active}
+                    vehicleCapacityFactor={controls.vehicle_capacity_factor}
                     products={
                       scenario?.products ?? [
                         "thermal_blankets",
@@ -526,6 +587,7 @@ export function WinterChainDashboard() {
                   <WinterFlowTab
                     planData={planData}
                     scenario={scenario}
+                    townRollups={townRollups}
                     routeDisruptionActive={controls.route_disruption_active}
                     vehicleCapacityFactor={controls.vehicle_capacity_factor}
                     loading={initialLoading || isRunning}
@@ -544,6 +606,7 @@ export function WinterChainDashboard() {
                     planData={planData}
                     townRollups={townRollups}
                     approvedAt={approvedAt}
+                    responseTimeMs={responseTimeMs}
                     onToggleApprove={handleToggleApprove}
                   />
                 </div>

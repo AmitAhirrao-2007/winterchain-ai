@@ -338,6 +338,33 @@ def health_check() -> HealthResponse:
     )
 
 
+@app.get("/scenarios")
+def list_scenarios() -> dict[str, Any]:
+    """List available scenario presets from data/scenarios/."""
+    preferred_order = {
+        "mild_baseline": 0,
+        "default_cold_snap": 1,
+        "extreme_blizzard_infeasible": 2,
+    }
+    scenarios: list[dict[str, Any]] = []
+    if SCENARIOS_DIR.exists():
+        for path in sorted(
+            SCENARIOS_DIR.glob("*.json"),
+            key=lambda p: (preferred_order.get(p.stem, 99), p.stem),
+        ):
+            with open(path, "r", encoding="utf-8") as f:
+                data = json.load(f)
+            scenarios.append(
+                {
+                    "scenario_id": data.get("scenario_id", path.stem),
+                    "name": data.get("name", path.stem),
+                    "description": data.get("description", ""),
+                    "data_source": data.get("data_source", "synthetic_demo"),
+                }
+            )
+    return {"scenarios": scenarios, "data_source": "synthetic_demo"}
+
+
 @app.get("/scenarios/{scenario_id}")
 def get_scenario(scenario_id: str) -> dict[str, Any]:
     if not SCENARIO_ID_PATTERN.match(scenario_id):

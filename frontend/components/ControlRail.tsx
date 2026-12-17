@@ -4,8 +4,23 @@ import { useId, type CSSProperties } from "react";
 import { Bell, Play, RotateCcw } from "lucide-react";
 import type { WhatIfControls } from "@/lib/types";
 
+export type ScenarioPresetId =
+  | "mild_baseline"
+  | "default_cold_snap"
+  | "extreme_blizzard_infeasible";
+
+const PRESET_OPTIONS: Array<{ id: ScenarioPresetId; label: string }> = [
+  { id: "mild_baseline", label: "Mild Baseline" },
+  { id: "default_cold_snap", label: "Cold Snap" },
+  { id: "extreme_blizzard_infeasible", label: "Blizzard Stress" },
+];
+
 interface ControlRailProps {
   controls: WhatIfControls;
+  activePresetId: ScenarioPresetId;
+  isModifiedPreset: boolean;
+  isSwitchingPreset: boolean;
+  onSelectPreset: (presetId: ScenarioPresetId) => void;
   onChange: (next: WhatIfControls) => void;
   onRun: () => void;
   onReset: () => void;
@@ -15,7 +30,8 @@ interface ControlRailProps {
   alertFeedback: { ok: boolean; text: string } | null;
   canReset: boolean;
   hasPendingChanges: boolean;
-  lastEvaluatedAt: string | null;
+  responseTimeMs: number | null;
+  lastUpdatedAt: string | null;
 }
 
 function sliderStyle(value: number, min: number, max: number): CSSProperties {
@@ -27,6 +43,10 @@ function sliderStyle(value: number, min: number, max: number): CSSProperties {
 
 export function ControlRail({
   controls,
+  activePresetId,
+  isModifiedPreset,
+  isSwitchingPreset,
+  onSelectPreset,
   onChange,
   onRun,
   onReset,
@@ -36,7 +56,8 @@ export function ControlRail({
   alertFeedback,
   canReset,
   hasPendingChanges,
-  lastEvaluatedAt,
+  responseTimeMs,
+  lastUpdatedAt,
 }: ControlRailProps) {
   const coldId = useId();
   const fogId = useId();
@@ -83,6 +104,45 @@ export function ControlRail({
         </div>
 
         <div className="space-y-5 pt-4">
+          {/* Scenario Preset Switcher */}
+          <div>
+            <div className="flex items-center justify-between gap-2 mb-1.5">
+              <span className="text-[11.5px] font-semibold uppercase tracking-wider text-[#7F5560]">
+                Scenario Presets
+              </span>
+              {isModifiedPreset && (
+                <span className="inline-flex items-center rounded border border-[#F3D1D7] bg-[#FDECEF] px-1.5 py-0.5 text-[10.5px] font-semibold text-[#9F1239]">
+                  Custom
+                </span>
+              )}
+            </div>
+            <div
+              role="group"
+              aria-label="Scenario Presets"
+              className="grid grid-cols-3 gap-1 rounded-md border border-[#F3D1D7] bg-[#FFF7F8] p-1"
+            >
+              {PRESET_OPTIONS.map((preset) => {
+                const isActive = activePresetId === preset.id;
+                return (
+                  <button
+                    key={preset.id}
+                    type="button"
+                    disabled={isSwitchingPreset || isRunning}
+                    aria-pressed={isActive}
+                    onClick={() => onSelectPreset(preset.id)}
+                    className={`rounded px-1.5 py-1.5 text-[11px] font-semibold leading-tight text-center transition-colors cursor-pointer disabled:opacity-60 focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-[#9F1239] ${
+                      isActive
+                        ? "bg-[#9F1239] text-[#FFFFFF]"
+                        : "text-[#7F5560] hover:bg-[#FDECEF] hover:text-[#4C0519]"
+                    }`}
+                  >
+                    {preset.label}
+                  </button>
+                );
+              })}
+            </div>
+          </div>
+
           {/* Cold Severity */}
           <div>
             <div className="flex items-baseline justify-between mb-1.5">
@@ -266,6 +326,21 @@ export function ControlRail({
               {isRunning ? "Running..." : "Run Risk & Optimize"}
             </button>
 
+            <div className="text-[11.5px] text-[#7F5560] text-center tabular-nums">
+              {responseTimeMs !== null && lastUpdatedAt ? (
+                <>
+                  Recalculated in{" "}
+                  <span className="font-bold text-[#9F1239]">
+                    {responseTimeMs} ms
+                  </span>
+                  {" · "}
+                  {lastUpdatedAt}
+                </>
+              ) : (
+                "Ready to run"
+              )}
+            </div>
+
             <button
               type="button"
               onClick={onTriggerAlert}
@@ -275,12 +350,6 @@ export function ControlRail({
               <Bell className="w-3.5 h-3.5" />
               {isAlertSending ? "Sending Alert..." : "Trigger Demo Alert"}
             </button>
-
-            {lastEvaluatedAt && !isRunning && (
-              <div className="text-[11px] text-[#7F5560] text-center tabular-nums">
-                Last evaluated at {lastEvaluatedAt}
-              </div>
-            )}
 
             {alertFeedback && (
               <div

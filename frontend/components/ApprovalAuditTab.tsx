@@ -17,7 +17,45 @@ interface ApprovalAuditTabProps {
   planData: OptimizePlanResponse | null;
   townRollups: TownRollup[];
   approvedAt: string | null;
+  responseTimeMs: number | null;
   onToggleApprove: () => void;
+}
+
+function countCapacityViolations(
+  scenario: ScenarioData | null,
+  planData: OptimizePlanResponse | null,
+  vehicleCapacityFactor: number
+): number {
+  if (!scenario || !planData) return 0;
+  let violations = 0;
+
+  const vehicleLoads = new Map<string, number>();
+  const whProdLoads = new Map<string, number>();
+  for (const alloc of planData.allocations) {
+    if (alloc.vehicle_id) {
+      vehicleLoads.set(
+        alloc.vehicle_id,
+        (vehicleLoads.get(alloc.vehicle_id) ?? 0) + alloc.allocated_units
+      );
+    }
+    const key = `${alloc.warehouse_id}:${alloc.product_id}`;
+    whProdLoads.set(key, (whProdLoads.get(key) ?? 0) + alloc.allocated_units);
+  }
+
+  for (const v of scenario.vehicles) {
+    const load = vehicleLoads.get(v.vehicle_id) ?? 0;
+    const limit = v.base_capacity * vehicleCapacityFactor;
+    if (load > limit + 0.05) violations += 1;
+  }
+
+  for (const wh of scenario.warehouses) {
+    for (const [prod, stock] of Object.entries(wh.available_stock)) {
+      const load = whProdLoads.get(`${wh.warehouse_id}:${prod}`) ?? 0;
+      if (load > stock + 0.05) violations += 1;
+    }
+  }
+
+  return violations;
 }
 
 export function ApprovalAuditTab({
@@ -27,6 +65,7 @@ export function ApprovalAuditTab({
   planData,
   townRollups,
   approvedAt,
+  responseTimeMs,
   onToggleApprove,
 }: ApprovalAuditTabProps) {
   const [snapshotOpen, setSnapshotOpen] = useState(false);
@@ -38,6 +77,12 @@ export function ApprovalAuditTab({
   const unmetTotal = planData
     ? Object.values(planData.unmet_demand).reduce((s, v) => s + v, 0)
     : 0;
+
+  const capacityViolations = countCapacityViolations(
+    scenario,
+    planData,
+    controls.vehicle_capacity_factor
+  );
 
   const activePayloadSnapshot = {
     scenario_id: scenario?.scenario_id ?? "default_cold_snap",
@@ -92,7 +137,7 @@ export function ApprovalAuditTab({
         </div>
 
         {/* Summary Grid */}
-        <dl className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4 text-[12.5px] tabular-nums">
+        <dl className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-4 text-[12.5px] tabular-nums">
           <div>
             <dt className="text-[11px] uppercase tracking-wider text-[#7F5560]">
               Forecast Demand
@@ -131,6 +176,28 @@ export function ApprovalAuditTab({
                 maximumFractionDigits: 1,
               })}{" "}
               units
+            </dd>
+          </div>
+
+          <div>
+            <dt className="text-[11px] uppercase tracking-wider text-[#7F5560]">
+              Scenario Response Time
+            </dt>
+            <dd className="mt-1 text-[16px] font-semibold text-[#9F1239]">
+              {responseTimeMs !== null ? `${responseTimeMs} ms` : "—"}
+            </dd>
+          </div>
+
+          <div>
+            <dt className="text-[11px] uppercase tracking-wider text-[#7F5560]">
+              Capacity Violations
+            </dt>
+            <dd
+              className={`mt-1 text-[16px] font-semibold ${
+                capacityViolations > 0 ? "text-[#E11D48]" : "text-[#4C0519]"
+              }`}
+            >
+              {capacityViolations}
             </dd>
           </div>
 
