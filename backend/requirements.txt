@@ -4,7 +4,7 @@ pydantic
 pandas
 numpy
 scikit-learn
-xgboost
+xgboost-cpu
 ortools
 scipy
 boto3

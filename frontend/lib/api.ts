@@ -14,9 +14,8 @@ import type {
   WhatIfControls,
 } from "./types";
 
-const API_BASE =
-  process.env.NEXT_PUBLIC_API_URL?.replace(/\/+$/, "") ||
-  "http://127.0.0.1:8000";
+const API_URL = process.env.NEXT_PUBLIC_API_URL || "http://localhost:8000";
+const API_BASE = API_URL.replace(/\/+$/, "");
 
 const RISK_RANK: Record<RiskLevel, number> = {
   Low: 0,
