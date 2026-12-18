@@ -1,7 +1,6 @@
 "use client";
 
-import { useId } from "react";
-import { motion } from "framer-motion";
+import { useId, useState } from "react";
 import {
   Bar,
   BarChart,
@@ -30,6 +29,9 @@ interface WinterSignalTabProps {
   selectedProduct: string;
   onSelectProduct: (productId: string) => void;
   uncertaintyStd: number;
+  coldSeverity: number;
+  fogDensity: number;
+  temperatureC: number;
   loading: boolean;
 }
 
@@ -52,19 +54,19 @@ interface ChartTooltipProps {
 function CustomChartTooltip({ active, payload, label }: ChartTooltipProps) {
   if (!active || !payload || payload.length === 0) return null;
   return (
-    <div className="bg-[#FFFFFF] border border-[#F3D1D7] rounded-md px-3 py-2 text-[12px] text-[#4C0519]">
+    <div className="bg-[#FFFFFF] border border-[#EDC5CE] rounded-sm px-3 py-2 text-[12px] text-[#4C0519] shadow-sm">
       <div className="font-semibold mb-1">{label}</div>
       <div className="space-y-1 tabular-nums">
         {payload.map((entry, idx) => (
           <div key={idx} className="flex items-center justify-between gap-4">
             <span className="inline-flex items-center gap-1.5 text-[#7F5560]">
               <span
-                className="inline-block w-2 h-2 rounded-xs"
+                className="inline-block w-2 h-2 rounded-[1px]"
                 style={{ backgroundColor: entry.color }}
               />
               {entry.name}
             </span>
-            <span className="font-semibold text-[#4C0519]">
+            <span className="font-mono font-semibold text-[#4C0519]">
               {Number(entry.value ?? 0).toLocaleString(undefined, {
                 maximumFractionDigits: 1,
               })}{" "}
@@ -87,15 +89,19 @@ export function WinterSignalTab({
   selectedProduct,
   onSelectProduct,
   uncertaintyStd,
+  coldSeverity,
+  fogDensity,
+  temperatureC,
   loading,
 }: WinterSignalTabProps) {
   const tableCaptionId = useId();
+  const [selectedShapTown, setSelectedShapTown] = useState<string>("");
 
   if (loading && townRollups.length === 0) {
     return (
       <div className="space-y-4">
-        <div className="h-56 rounded-sm border border-[#F3D1D7] rose-skeleton" />
-        <div className="h-64 rounded-sm border border-[#F3D1D7] rose-skeleton" />
+        <div className="h-56 rounded-sm border border-[#EDC5CE] rose-skeleton" />
+        <div className="h-64 rounded-sm border border-[#EDC5CE] rose-skeleton" />
       </div>
     );
   }
@@ -106,26 +112,50 @@ export function WinterSignalTab({
     "Available Stock": t.available_stock,
   }));
 
+  const defaultShapTown =
+    townRollups.find((t) => t.risk_level === "High")?.location_id ??
+    townRollups[0]?.location_id ??
+    "";
+  const activeShapTownId = townRollups.some(
+    (t) => t.location_id === selectedShapTown
+  )
+    ? selectedShapTown
+    : defaultShapTown;
+  const activeShapTown = townRollups.find(
+    (t) => t.location_id === activeShapTownId
+  );
+  const shapContribs = (activeShapTown?.feature_contributions ?? []).slice(
+    0,
+    7
+  );
+  const maxAbsShap = Math.max(
+    1,
+    ...shapContribs.map((c) => Math.abs(c.shap_value))
+  );
+
   return (
     <div className="space-y-6">
       {/* Scope Filter Bar */}
       <div className="flex flex-wrap items-end justify-between gap-4">
         <div>
           <div className="text-[10.5px] font-medium uppercase tracking-[0.14em] text-[#7F5560]">
-            XGBoost Demand Forecast
+            ML Demand &amp; Risk Intelligence
           </div>
           <h3 className="font-editorial text-[22px] leading-tight font-medium tracking-tight text-[#4C0519] mt-1">
-            Regional Stockout Risk Ledger
+            WinterSignal Demand &amp; Stockout Risk
           </h3>
           <p className="text-[12px] text-[#7F5560] mt-0.5 tabular-nums">
-            Residual uncertainty band: ±{uncertaintyStd.toFixed(1)} units
+            XGBoost demand surge forecast (residual uncertainty ±
+            {uncertaintyStd.toFixed(1)} u) · Cold {coldSeverity.toFixed(2)} (
+            {temperatureC.toFixed(1)}°C) · Fog {fogDensity.toFixed(2)} ·{" "}
+            {routeDisruptionActive ? "Route Disruption Active" : "Corridors Clear"}
           </p>
         </div>
 
         <div
           role="group"
           aria-label="Filter risk estimates by product"
-          className="inline-flex flex-wrap items-center gap-0.5 rounded-sm border border-[#F3D1D7] bg-[#FFF7F8] p-0.5"
+          className="inline-flex flex-wrap items-center gap-0.5 rounded-sm border border-[#EDC5CE] bg-[#FFF7F8] p-0.5"
         >
           <button
             type="button"
@@ -163,12 +193,12 @@ export function WinterSignalTab({
           aria-labelledby={tableCaptionId}
           className="winter-table-region"
         >
-          <table className="w-full text-left border-collapse min-w-[700px]">
+          <table className="w-full text-left border-collapse min-w-[680px]">
             <caption id={tableCaptionId} className="sr-only">
               Town-level demand forecast and stockout risk assessment
             </caption>
             <thead>
-              <tr className="bg-[#FFF7F8] border-b border-[#F3D1D7] text-[10.5px] font-medium uppercase tracking-[0.12em] text-[#7F5560]">
+              <tr className="bg-[#FFF7F8] border-b border-[#EDC5CE] text-[10.5px] font-semibold uppercase tracking-[0.12em] text-[#7F5560]">
                 <th scope="col" className="py-3 px-4">
                   Location
                 </th>
@@ -188,71 +218,68 @@ export function WinterSignalTab({
                   Risk Level
                 </th>
                 <th scope="col" className="py-3 px-4">
-                  Primary Drivers
+                  Main Factors
                 </th>
               </tr>
             </thead>
             <tbody className="divide-y divide-[#F3D1D7] text-[13px]">
-              {townRollups.map((row, rowIdx) => (
-                <motion.tr
+              {townRollups.map((row) => (
+                <tr
                   key={row.location_id}
-                  initial={{ opacity: 0, y: 4 }}
-                  animate={{ opacity: 1, y: 0 }}
-                  transition={{ duration: 0.2, delay: rowIdx * 0.04 }}
-                  className="hover:bg-[#FFF7F8]/70 transition-colors"
+                  className="hover:bg-[#FFF7F8]/80 transition-colors"
                 >
                   <th
                     scope="row"
-                    className="py-4 px-4 font-semibold text-[#4C0519] whitespace-nowrap"
+                    className="py-3.5 px-4 font-semibold text-[#4C0519] whitespace-nowrap"
                   >
                     <div>{row.location_id}</div>
-                    <div className="font-mono text-[10.5px] font-normal uppercase tracking-wider text-[#7F5560] mt-0.5">
+                    <div className="text-[11px] font-normal text-[#7F5560]">
                       {row.priority} priority
                     </div>
                   </th>
-                  <td className="py-4 px-4 text-right font-semibold text-[#4C0519] tabular-nums whitespace-nowrap">
+                  <td className="py-3.5 px-4 text-right font-semibold text-[#4C0519] tabular-nums whitespace-nowrap">
                     {row.forecast_demand.toLocaleString(undefined, {
                       maximumFractionDigits: 1,
                     })}
                   </td>
-                  <td className="py-4 px-4 text-right text-[#7F5560] tabular-nums whitespace-nowrap">
+                  <td className="py-3.5 px-4 text-right text-[#7F5560] tabular-nums whitespace-nowrap">
                     {row.available_stock.toLocaleString(undefined, {
                       maximumFractionDigits: 1,
                     })}
                   </td>
                   <td
-                    className={`py-4 px-4 text-right font-semibold tabular-nums whitespace-nowrap ${
+                    className={`py-3.5 px-4 text-right font-semibold tabular-nums whitespace-nowrap ${
                       row.shortage_gap > 0 ? "text-[#E11D48]" : "text-[#7F5560]"
                     }`}
                   >
                     {row.shortage_gap > 0
                       ? `-${row.shortage_gap.toLocaleString(undefined, {
-                        maximumFractionDigits: 1,
-                      })}`
+                          maximumFractionDigits: 1,
+                        })}`
                       : "0"}
                   </td>
-                  <td className="py-4 px-4 text-right font-mono text-[12px] text-[#4C0519] tabular-nums whitespace-nowrap">
+                  <td className="py-3.5 px-4 text-right font-mono text-[12px] text-[#4C0519] tabular-nums whitespace-nowrap">
                     {row.risk_score.toFixed(2)}
                   </td>
-                  <td className="py-4 px-4 whitespace-nowrap">
+                  <td className="py-3.5 px-4 whitespace-nowrap">
                     <span
-                      className={`inline-flex items-center px-2 py-0.5 rounded-sm font-mono text-[10.5px] uppercase tracking-wider font-semibold border ${
+                      className={`inline-flex items-center px-2.5 py-0.5 rounded-sm text-[11px] font-semibold border ${
                         RISK_BADGE_STYLES[row.risk_level]
                       }`}
                     >
                       {row.risk_level}
                     </span>
                   </td>
-                  <td className="py-4 px-4 text-[12px] text-[#7F5560] max-w-[320px]">
+                  <td className="py-3.5 px-4 text-[12px] text-[#7F5560] max-w-[300px]">
                     <ul className="space-y-0.5">
                       {row.main_factors.map((factor, idx) => (
                         <li key={idx} className="leading-snug">
-                          — {factor}
+                          • {factor}
                         </li>
                       ))}
                     </ul>
                   </td>
-                </motion.tr>
+                </tr>
               ))}
             </tbody>
           </table>
@@ -294,8 +321,8 @@ export function WinterSignalTab({
             </div>
           </div>
 
-          <div className="h-[240px] w-full">
-            <ResponsiveContainer width="100%" height="100%">
+          <div className="h-[240px] w-full min-w-0">
+            <ResponsiveContainer width="100%" height={240} minWidth={0}>
               <BarChart
                 data={chartData}
                 margin={{ top: 8, right: 12, left: 0, bottom: 4 }}
@@ -353,8 +380,15 @@ export function WinterSignalTab({
 
             <div className="space-y-4">
               {townRollups.map((row) => {
-                const denom = Math.max(row.forecast_demand, row.available_stock, 1);
-                const coveredUnits = Math.min(row.available_stock, row.forecast_demand);
+                const denom = Math.max(
+                  row.forecast_demand,
+                  row.available_stock,
+                  1
+                );
+                const coveredUnits = Math.min(
+                  row.available_stock,
+                  row.forecast_demand
+                );
                 const coveredPct = (coveredUnits / denom) * 100;
                 const gapPct = (row.shortage_gap / denom) * 100;
                 const shortagePctOfDemand =
@@ -394,10 +428,11 @@ export function WinterSignalTab({
                       />
                       {row.shortage_gap > 0 && (
                         <div
-                          className={`h-full ${row.risk_level === "High"
-                            ? "bg-[#E11D48]"
-                            : "bg-[#FB7185]"
-                            }`}
+                          className={`h-full ${
+                            row.risk_level === "High"
+                              ? "bg-[#E11D48]"
+                              : "bg-[#FB7185]"
+                          }`}
                           style={{
                             width: `${Math.min(100 - coveredPct, gapPct)}%`,
                           }}
@@ -422,6 +457,88 @@ export function WinterSignalTab({
           </div>
         </div>
       </div>
+
+      {/* TreeSHAP Feature Attribution Card */}
+      {activeShapTown && shapContribs.length > 0 && (
+        <div className="winter-card rounded-sm p-5">
+          <div className="flex flex-wrap items-end justify-between gap-3 mb-4 pb-3 border-b border-[#F3D1D7]">
+            <div>
+              <div className="text-[10px] font-medium uppercase tracking-[0.14em] text-[#7F5560]">
+                Explainability (Non-Causal Association)
+              </div>
+              <h4 className="font-editorial text-[18px] leading-tight font-medium text-[#4C0519] mt-0.5">
+                Model Feature Attributions (XGBoost TreeSHAP)
+              </h4>
+              <p className="text-[11.5px] text-[#7F5560] mt-0.5">
+                Statistical associations with forecast demand for{" "}
+                <strong className="text-[#4C0519]">
+                  {activeShapTown.location_id}
+                </strong>{" "}
+                — indicates model sensitivity, not causal proof.
+              </p>
+            </div>
+
+            <div
+              role="group"
+              aria-label="Select town for TreeSHAP breakdown"
+              className="inline-flex items-center gap-0.5 rounded-sm border border-[#EDC5CE] bg-[#FFF7F8] p-0.5"
+            >
+              {townRollups.map((t) => (
+                <button
+                  key={t.location_id}
+                  type="button"
+                  onClick={() => setSelectedShapTown(t.location_id)}
+                  className={`px-2.5 py-1 rounded-[2px] text-[11.5px] font-medium transition-colors cursor-pointer ${
+                    activeShapTownId === t.location_id
+                      ? "bg-[#9F1239] text-[#FFFFFF]"
+                      : "text-[#7F5560] hover:text-[#4C0519] hover:bg-[#FDECEF]"
+                  }`}
+                >
+                  {t.location_id}
+                </button>
+              ))}
+            </div>
+          </div>
+
+          <div className="grid grid-cols-1 md:grid-cols-2 gap-x-6 gap-y-2.5">
+            {shapContribs.map((c) => {
+              const widthPct = Math.min(
+                100,
+                (Math.abs(c.shap_value) / maxAbsShap) * 100
+              );
+              const isPositive = c.shap_value >= 0;
+              return (
+                <div key={c.feature} className="space-y-1">
+                  <div className="flex items-baseline justify-between text-[12px] tabular-nums">
+                    <span className="font-medium text-[#4C0519]">
+                      {c.label}{" "}
+                      <span className="font-mono text-[10.5px] font-normal text-[#7F5560]">
+                        ({c.feature_value})
+                      </span>
+                    </span>
+                    <span
+                      className={`font-mono text-[11.5px] font-semibold ${
+                        isPositive ? "text-[#E11D48]" : "text-[#9F1239]"
+                      }`}
+                    >
+                      {isPositive ? "+" : ""}
+                      {c.shap_value.toFixed(1)} u
+                    </span>
+                  </div>
+                  <div className="h-1.5 w-full rounded-[1px] bg-[#FFF7F8] border border-[#F3D1D7] overflow-hidden">
+                    <div
+                      className={`h-full ${
+                        isPositive ? "bg-[#E11D48]" : "bg-[#FDA4AF]"
+                      }`}
+                      style={{ width: `${widthPct}%` }}
+                    />
+                  </div>
+                </div>
+              );
+            })}
+          </div>
+        </div>
+      )}
     </div>
   );
 }

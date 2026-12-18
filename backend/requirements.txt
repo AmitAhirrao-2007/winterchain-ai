@@ -6,3 +6,6 @@ numpy
 scikit-learn
 xgboost
 ortools
+scipy
+boto3
+mangum

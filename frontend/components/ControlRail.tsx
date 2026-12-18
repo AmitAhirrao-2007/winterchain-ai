@@ -1,9 +1,9 @@
 "use client";
 
-import { useId, type CSSProperties } from "react";
+import { useId, useState, type CSSProperties } from "react";
 import { motion } from "framer-motion";
-import { RotateCcw } from "lucide-react";
-import type { WhatIfControls } from "@/lib/types";
+import { Bell, ChevronDown, ChevronRight, Play, RotateCcw } from "lucide-react";
+import type { ScenarioData, WhatIfControls } from "@/lib/types";
 
 export type ScenarioPresetId =
   | "mild_baseline"
@@ -17,6 +17,7 @@ const PRESET_OPTIONS: Array<{ id: ScenarioPresetId; label: string }> = [
 ];
 
 interface ControlRailProps {
+  scenario: ScenarioData | null;
   controls: WhatIfControls;
   activePresetId: ScenarioPresetId;
   isModifiedPreset: boolean;
@@ -28,7 +29,7 @@ interface ControlRailProps {
   onTriggerAlert: () => void;
   isRunning: boolean;
   isAlertSending: boolean;
-  alertFeedback: { ok: boolean; text: string } | null;
+  alertFeedback: { ok: boolean; text: string; mode?: string } | null;
   canReset: boolean;
   hasPendingChanges: boolean;
   responseTimeMs: number | null;
@@ -43,6 +44,7 @@ function sliderStyle(value: number, min: number, max: number): CSSProperties {
 }
 
 export function ControlRail({
+  scenario,
   controls,
   activePresetId,
   isModifiedPreset,
@@ -63,7 +65,10 @@ export function ControlRail({
   const coldId = useId();
   const fogId = useId();
   const capacityId = useId();
+  const warehouseStockId = useId();
+  const locationDemandId = useId();
   const disruptionId = useId();
+  const [advancedOpen, setAdvancedOpen] = useState(false);
 
   const updateField = <K extends keyof WhatIfControls>(
     key: K,
@@ -76,16 +81,31 @@ export function ControlRail({
     onChange(next);
   };
 
+  const toggleClosedRoute = (routeKey: string) => {
+    const exists = controls.closed_routes.includes(routeKey);
+    const nextClosed = exists
+      ? controls.closed_routes.filter((r) => r !== routeKey)
+      : [...controls.closed_routes, routeKey];
+    updateField("closed_routes", nextClosed);
+  };
+
+  const allRoutes =
+    scenario?.locations.flatMap((loc) =>
+      Object.keys(loc.warehouse_routes ?? {}).map(
+        (whId) => `${whId}->${loc.location_id}`
+      )
+    ) ?? [];
+
   return (
     <aside
       aria-label="Scenario and What-If Controls"
       className="w-full lg:w-[324px] shrink-0 lg:sticky lg:top-6 self-start"
     >
-      <div className="bg-[#FFF7F8] border border-[#EBC0CA] border-r-[#EBC0CA] rounded-sm p-4 shadow-[0_4px_20px_-4px_rgba(76,5,25,0.04),0_2px_6px_-1px_rgba(76,5,25,0.02)] space-y-3.5">
+      <div className="bg-[#FFF7F8] border border-[#EBC0CA] rounded-sm p-4 shadow-[0_4px_20px_-4px_rgba(76,5,25,0.04),0_2px_6px_-1px_rgba(76,5,25,0.02)] space-y-3.5">
         <div className="flex items-start justify-between gap-2 pb-3 border-b border-[#EBC0CA]">
           <div>
             <div className="text-[10px] font-medium uppercase tracking-[0.14em] text-[#7F5560]">
-              Control Parameters
+              Scenario Simulator
             </div>
             <h2 className="font-editorial text-[20px] leading-tight font-medium tracking-tight text-[#4C0519] mt-1">
               Scenario &amp; What-If
@@ -134,9 +154,10 @@ export function ControlRail({
                 <button
                   key={preset.id}
                   type="button"
+                  disabled={isSwitchingPreset || isRunning}
                   aria-pressed={isActive}
                   onClick={() => onSelectPreset(preset.id)}
-                  className={`relative rounded-[2px] px-1.5 py-1.5 text-[11px] font-medium leading-tight text-center transition-colors cursor-pointer focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-[#9F1239] ${
+                  className={`relative rounded-[2px] px-1.5 py-1.5 text-[11px] font-medium leading-tight text-center transition-colors cursor-pointer disabled:opacity-60 focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-[#9F1239] ${
                     isActive
                       ? "text-[#FFFFFF]"
                       : "text-[#7F5560] hover:bg-[#FDECEF] hover:text-[#4C0519]"
@@ -160,7 +181,7 @@ export function ControlRail({
           </div>
         </div>
 
-        {/* Sub-Card 2: Environmental & Fleet Stress Sliders */}
+        {/* Sub-Card 2: Weather & Fleet Sliders */}
         <div className="bg-[#FFFFFF] border border-[#EDC5CE] rounded-sm p-3.5 space-y-4">
           {/* Cold Severity */}
           <div>
@@ -171,11 +192,11 @@ export function ControlRail({
               >
                 Cold Severity
               </label>
-              <div className="flex items-center gap-2 font-mono tabular-nums">
-                <span className="text-[11px] text-[#7F5560]">
+              <div className="flex items-center gap-1.5 font-mono tabular-nums">
+                <span className="text-[10.5px] text-[#7F5560]">
                   {controls.temperature_c.toFixed(1)}°C
                 </span>
-                <span className="text-[12px] font-semibold text-[#9F1239] bg-[#FFF7F8] border border-[#EDC5CE] px-1.5 py-0.5 rounded-sm">
+                <span className="text-[11.5px] font-semibold text-[#9F1239] bg-[#FFF7F8] border border-[#EDC5CE] px-1.5 py-0.5 rounded-sm">
                   {controls.cold_severity.toFixed(2)}
                 </span>
               </div>
@@ -194,7 +215,7 @@ export function ControlRail({
               }
               className="winter-slider"
             />
-            <div className="flex justify-between font-mono text-[10px] text-[#7F5560] tabular-nums">
+            <div className="flex justify-between font-mono text-[9.5px] text-[#7F5560] tabular-nums">
               <span>0.0 Mild</span>
               <span>0.5 Freeze</span>
               <span>1.0 Extreme</span>
@@ -210,7 +231,7 @@ export function ControlRail({
               >
                 Fog Density
               </label>
-              <span className="font-mono text-[12px] font-semibold text-[#9F1239] bg-[#FFF7F8] border border-[#EDC5CE] px-1.5 py-0.5 rounded-sm tabular-nums">
+              <span className="font-mono text-[11.5px] font-semibold text-[#9F1239] bg-[#FFF7F8] border border-[#EDC5CE] px-1.5 py-0.5 rounded-sm tabular-nums">
                 {controls.fog_density.toFixed(2)}
               </span>
             </div>
@@ -228,7 +249,7 @@ export function ControlRail({
               }
               className="winter-slider"
             />
-            <div className="flex justify-between font-mono text-[10px] text-[#7F5560] tabular-nums">
+            <div className="flex justify-between font-mono text-[9.5px] text-[#7F5560] tabular-nums">
               <span>0.0 Clear</span>
               <span>0.5 Haze</span>
               <span>1.0 Dense</span>
@@ -242,21 +263,21 @@ export function ControlRail({
                 htmlFor={capacityId}
                 className="text-[12px] font-medium text-[#4C0519]"
               >
-                Vehicle Capacity Factor
+                Vehicle Capacity
               </label>
-              <span className="font-mono text-[12px] font-semibold text-[#9F1239] bg-[#FFF7F8] border border-[#EDC5CE] px-1.5 py-0.5 rounded-sm tabular-nums">
+              <span className="font-mono text-[11.5px] font-semibold text-[#9F1239] bg-[#FFF7F8] border border-[#EDC5CE] px-1.5 py-0.5 rounded-sm tabular-nums">
                 {Math.round(controls.vehicle_capacity_factor * 100)}% fleet
               </span>
             </div>
             <input
               id={capacityId}
               type="range"
-              min={0.2}
+              min={0}
               max={1}
               step={0.05}
               value={controls.vehicle_capacity_factor}
               aria-valuetext={`${Math.round(controls.vehicle_capacity_factor * 100)} percent usable fleet`}
-              style={sliderStyle(controls.vehicle_capacity_factor, 0.2, 1)}
+              style={sliderStyle(controls.vehicle_capacity_factor, 0, 1)}
               onChange={(e) =>
                 updateField(
                   "vehicle_capacity_factor",
@@ -265,74 +286,204 @@ export function ControlRail({
               }
               className="winter-slider"
             />
-            <div className="flex justify-between font-mono text-[10px] text-[#7F5560] tabular-nums">
-              <span>20%</span>
-              <span>60%</span>
+            <div className="flex justify-between font-mono text-[9.5px] text-[#7F5560] tabular-nums">
+              <span>0%</span>
+              <span>50%</span>
               <span>100%</span>
             </div>
           </div>
 
           {/* Route Disruption Toggle */}
-          <div className="pt-3 border-t border-[#F3D1D7]">
-            <div className="flex items-center justify-between gap-3 py-0.5">
-              <div>
-                <label
-                  htmlFor={disruptionId}
-                  className="text-[12px] font-medium text-[#4C0519] cursor-pointer block"
-                >
-                  Route Disruption Active
-                </label>
-                <span className="text-[11px] text-[#7F5560]">
-                  Restricts non-winterized corridors
-                </span>
-              </div>
+          <div className="pt-2 border-t border-[#F3D1D7] flex items-center justify-between gap-3">
+            <div>
+              <label
+                htmlFor={disruptionId}
+                className="text-[12px] font-medium text-[#4C0519] cursor-pointer block"
+              >
+                Route Disruption Active
+              </label>
+              <span className="text-[10.5px] text-[#7F5560]">
+                Restricts non-winterized corridors
+              </span>
+            </div>
 
-              <div className="flex items-center gap-2">
+            <div className="flex items-center gap-2">
+              <span
+                className={`font-mono text-[10.5px] font-medium tabular-nums ${
+                  controls.route_disruption_active
+                    ? "text-[#E11D48]"
+                    : "text-[#7F5560]"
+                }`}
+              >
+                {controls.route_disruption_active ? "Active" : "Clear"}
+              </span>
+              <button
+                id={disruptionId}
+                type="button"
+                role="switch"
+                aria-checked={controls.route_disruption_active}
+                onClick={() =>
+                  updateField(
+                    "route_disruption_active",
+                    !controls.route_disruption_active
+                  )
+                }
+                className={`relative inline-flex h-5.5 w-10 shrink-0 items-center rounded-full border transition-colors cursor-pointer focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#9F1239] ${
+                  controls.route_disruption_active
+                    ? "bg-[#E11D48] border-[#9F1239]"
+                    : "bg-[#FECDD3] border-[#F3D1D7]"
+                }`}
+              >
+                <span className="sr-only">Toggle route disruption</span>
                 <span
-                  className={`font-mono text-[10.5px] uppercase tracking-wider tabular-nums ${
+                  className={`inline-block h-3.5 w-3.5 rounded-full bg-[#FFFFFF] transition-transform ${
                     controls.route_disruption_active
-                      ? "text-[#E11D48] font-semibold"
-                      : "text-[#7F5560]"
+                      ? "translate-x-5"
+                      : "translate-x-1"
                   }`}
-                >
-                  {controls.route_disruption_active ? "Active" : "Clear"}
-                </span>
-                <button
-                  id={disruptionId}
-                  type="button"
-                  role="switch"
-                  aria-checked={controls.route_disruption_active}
-                  onClick={() =>
-                    updateField(
-                      "route_disruption_active",
-                      !controls.route_disruption_active
-                    )
-                  }
-                  className={`relative inline-flex h-5 w-10 shrink-0 items-center rounded-sm border transition-colors cursor-pointer focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#9F1239] ${
-                    controls.route_disruption_active
-                      ? "bg-[#9F1239] border-[#4C0519]"
-                      : "bg-[#FFF7F8] border-[#EDC5CE]"
-                  }`}
-                >
-                  <span className="sr-only">Toggle route disruption</span>
-                  <span
-                    className={`inline-block h-3.5 w-3.5 rounded-[2px] transition-transform ${
-                      controls.route_disruption_active
-                        ? "translate-x-5.5 bg-[#FFFFFF]"
-                        : "translate-x-0.5 bg-[#9F1239]"
-                    }`}
-                  />
-                </button>
-              </div>
+                />
+              </button>
             </div>
           </div>
         </div>
 
-        {/* Sub-Card 3: Execution Actions */}
+        {/* Sub-Card 3: Inventory, Demand & Corridor Overrides */}
+        <div className="bg-[#FFFFFF] border border-[#EDC5CE] rounded-sm p-3.5">
+          <button
+            type="button"
+            onClick={() => setAdvancedOpen((prev) => !prev)}
+            aria-expanded={advancedOpen}
+            className="w-full flex items-center justify-between text-[11.5px] font-semibold text-[#9F1239] hover:text-[#4C0519] cursor-pointer"
+          >
+            <span>Inventory, Demand &amp; Corridor Overrides</span>
+            {advancedOpen ? (
+              <ChevronDown className="w-4 h-4" />
+            ) : (
+              <ChevronRight className="w-4 h-4" />
+            )}
+          </button>
+
+          {advancedOpen && (
+            <div className="mt-3 space-y-3.5 pt-3 border-t border-[#F3D1D7]">
+              <div>
+                <div className="flex items-baseline justify-between mb-1">
+                  <label
+                    htmlFor={warehouseStockId}
+                    className="text-[11.5px] font-medium text-[#4C0519]"
+                  >
+                    Warehouse Inventory
+                  </label>
+                  <span className="font-mono text-[11px] font-semibold text-[#9F1239] bg-[#FFF7F8] border border-[#EDC5CE] px-1.5 py-0.5 rounded-sm tabular-nums">
+                    {Math.round(controls.warehouse_stock_factor * 100)}%
+                  </span>
+                </div>
+                <input
+                  id={warehouseStockId}
+                  type="range"
+                  min={0}
+                  max={2}
+                  step={0.1}
+                  value={controls.warehouse_stock_factor}
+                  style={sliderStyle(controls.warehouse_stock_factor, 0, 2)}
+                  onChange={(e) =>
+                    updateField(
+                      "warehouse_stock_factor",
+                      parseFloat(e.target.value)
+                    )
+                  }
+                  className="winter-slider"
+                />
+                <div className="flex justify-between font-mono text-[9.5px] text-[#7F5560] tabular-nums">
+                  <span>0% Empty</span>
+                  <span>100% Base</span>
+                  <span>200%</span>
+                </div>
+              </div>
+
+              <div>
+                <div className="flex items-baseline justify-between mb-1">
+                  <label
+                    htmlFor={locationDemandId}
+                    className="text-[11.5px] font-medium text-[#4C0519]"
+                  >
+                    Location Demand Scale
+                  </label>
+                  <span className="font-mono text-[11px] font-semibold text-[#9F1239] bg-[#FFF7F8] border border-[#EDC5CE] px-1.5 py-0.5 rounded-sm tabular-nums">
+                    {Math.round(controls.location_demand_factor * 100)}%
+                  </span>
+                </div>
+                <input
+                  id={locationDemandId}
+                  type="range"
+                  min={0.5}
+                  max={1.8}
+                  step={0.05}
+                  value={controls.location_demand_factor}
+                  style={sliderStyle(controls.location_demand_factor, 0.5, 1.8)}
+                  onChange={(e) =>
+                    updateField(
+                      "location_demand_factor",
+                      parseFloat(e.target.value)
+                    )
+                  }
+                  className="winter-slider"
+                />
+                <div className="flex justify-between font-mono text-[9.5px] text-[#7F5560] tabular-nums">
+                  <span>50%</span>
+                  <span>100% Base</span>
+                  <span>180%</span>
+                </div>
+              </div>
+
+              {allRoutes.length > 0 && (
+                <div>
+                  <div className="text-[11px] font-medium text-[#4C0519] mb-1.5">
+                    Corridor Closures (Hard Block)
+                  </div>
+                  <div className="grid grid-cols-1 gap-1">
+                    {allRoutes.map((routeKey) => {
+                      const isClosed =
+                        controls.closed_routes.includes(routeKey);
+                      return (
+                        <label
+                          key={routeKey}
+                          className="flex items-center justify-between rounded-sm border border-[#EDC5CE] bg-[#FFF7F8] px-2.5 py-1 text-[11px] cursor-pointer hover:bg-[#FDECEF]"
+                        >
+                          <span className="font-mono text-[#4C0519]">
+                            {routeKey}
+                          </span>
+                          <span className="inline-flex items-center gap-1.5">
+                            <span
+                              className={
+                                isClosed
+                                  ? "text-[#E11D48] font-semibold"
+                                  : "text-[#7F5560]"
+                              }
+                            >
+                              {isClosed ? "Closed" : "Open"}
+                            </span>
+                            <input
+                              type="checkbox"
+                              checked={isClosed}
+                              onChange={() => toggleClosedRoute(routeKey)}
+                              className="accent-[#9F1239] cursor-pointer"
+                            />
+                          </span>
+                        </label>
+                      );
+                    })}
+                  </div>
+                </div>
+              )}
+            </div>
+          )}
+        </div>
+
+        {/* Sub-Card 4: Action Controls */}
         <div className="bg-[#FFFFFF] border border-[#EDC5CE] rounded-sm p-3.5 space-y-2.5">
           {hasPendingChanges && (
-            <div className="rounded-sm bg-[#FFF7F8] border border-[#EDC5CE] border-l-2 border-l-[#9F1239] px-2.5 py-1.5 text-[11px] font-medium text-[#9F1239]">
-              Parameters updated · Click Run Risk &amp; Optimize
+            <div className="rounded-sm bg-[#FFF1F2] border border-[#EDC5CE] px-2.5 py-1.5 text-[11px] font-medium text-[#9F1239]">
+              Parameters updated · Click Run Simulation
             </div>
           )}
 
@@ -340,20 +491,19 @@ export function ControlRail({
             type="button"
             onClick={onRun}
             disabled={isRunning}
-            className={`relative overflow-hidden w-full inline-flex items-center justify-center rounded-sm bg-[#4C0519] hover:bg-[#9F1239] disabled:opacity-80 disabled:cursor-not-allowed text-[#FFFFFF] text-[12.5px] font-semibold tracking-wide px-4 py-2.5 transition-colors cursor-pointer focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#9F1239] ${
+            className={`relative overflow-hidden w-full inline-flex items-center justify-center gap-2 rounded-sm bg-[#9F1239] hover:bg-[#881337] disabled:opacity-70 text-[#FFFFFF] text-[12.5px] font-semibold px-4 py-2.5 transition-colors cursor-pointer focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#9F1239] ${
               isRunning ? "wc-btn-shimmer" : ""
             }`}
           >
-            <span className="relative z-10">
-              {isRunning ? "Running..." : "Run Risk & Optimize"}
-            </span>
+            <Play className="w-3.5 h-3.5 fill-current" />
+            {isRunning ? "Running Simulation..." : "Run Simulation"}
           </button>
 
-          <div className="text-[11px] text-[#7F5560] text-center tabular-nums">
+          <div className="font-mono text-[10.5px] text-[#7F5560] text-center tabular-nums">
             {responseTimeMs !== null && lastUpdatedAt ? (
               <>
                 Recalculated in{" "}
-                <span className="font-mono font-semibold text-[#9F1239]">
+                <span className="font-semibold text-[#9F1239]">
                   {responseTimeMs} ms
                 </span>
                 {" · "}
@@ -368,8 +518,9 @@ export function ControlRail({
             type="button"
             onClick={onTriggerAlert}
             disabled={isAlertSending}
-            className="w-full inline-flex items-center justify-center rounded-sm bg-[#FFF7F8] hover:bg-[#FDECEF] border border-[#EDC5CE] text-[#9F1239] text-[12px] font-medium px-4 py-2 transition-colors cursor-pointer disabled:opacity-55 disabled:cursor-not-allowed focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#9F1239]"
+            className="w-full inline-flex items-center justify-center gap-2 rounded-sm bg-[#FFFFFF] hover:bg-[#FDECEF] border border-[#EDC5CE] text-[#9F1239] text-[12px] font-medium px-4 py-2 transition-colors cursor-pointer disabled:opacity-55 disabled:cursor-not-allowed focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#9F1239]"
           >
+            <Bell className="w-3.5 h-3.5" />
             {isAlertSending ? "Sending Alert..." : "Trigger Demo Alert"}
           </button>
 
@@ -377,12 +528,19 @@ export function ControlRail({
             <div
               role="status"
               aria-live="polite"
-              className={`rounded-sm border px-3 py-2 text-[11.5px] leading-snug ${
+              className={`rounded-sm border px-3 py-2 text-[11px] leading-snug ${
                 alertFeedback.ok
-                  ? "bg-[#FFF7F8] border-[#EDC5CE] border-l-2 border-l-[#9F1239] text-[#4C0519]"
+                  ? "bg-[#FFF1F2] border-[#EDC5CE] border-l-2 border-l-[#9F1239] text-[#4C0519]"
                   : "bg-[#FFF1F2] border-[#EDC5CE] border-l-2 border-l-[#E11D48] text-[#9F1239]"
               }`}
             >
+              {alertFeedback.mode && (
+                <span className="inline-block mr-1.5 font-mono text-[10px] uppercase px-1.5 py-0.5 rounded-sm bg-[#FDECEF] text-[#9F1239] border border-[#EDC5CE]">
+                  {alertFeedback.mode === "aws_sns"
+                    ? "AWS SNS Live"
+                    : "Simulated Alert"}
+                </span>
+              )}
               {alertFeedback.text}
             </div>
           )}

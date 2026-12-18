@@ -1,5 +1,7 @@
 import type {
   AlertTestResponse,
+  AwsStatusResponse,
+  FeatureContribution,
   HealthResponse,
   OptimizePlanResponse,
   PriorityLevel,
@@ -7,13 +9,14 @@ import type {
   RiskEstimateResponse,
   RiskLevel,
   ScenarioData,
+  SnapshotUploadResponse,
   TownRollup,
   WhatIfControls,
 } from "./types";
 
 const API_BASE =
   process.env.NEXT_PUBLIC_API_URL?.replace(/\/+$/, "") ||
-  "http://localhost:8000";
+  "http://127.0.0.1:8000";
 
 const RISK_RANK: Record<RiskLevel, number> = {
   Low: 0,
@@ -69,6 +72,10 @@ export function getHealth(signal?: AbortSignal): Promise<HealthResponse> {
   return fetchJson<HealthResponse>("/health", { signal });
 }
 
+export function getAwsStatus(): Promise<AwsStatusResponse> {
+  return fetchJson<AwsStatusResponse>("/aws/status");
+}
+
 export function getScenario(
   scenarioId = "default_cold_snap",
   signal?: AbortSignal
@@ -79,20 +86,35 @@ export function getScenario(
   );
 }
 
+export function saveScenarioSnapshot(
+  scenarioId: string,
+  payload: Record<string, unknown>
+): Promise<SnapshotUploadResponse> {
+  return fetchJson<SnapshotUploadResponse>(
+    `/scenarios/${encodeURIComponent(scenarioId)}/snapshot`,
+    {
+      method: "POST",
+      body: JSON.stringify({ payload }),
+    }
+  );
+}
+
 export function estimateRisk(
   scenario: ScenarioData,
   controls: WhatIfControls,
   signal?: AbortSignal
 ): Promise<RiskEstimateResponse> {
+  const demandFactor = Math.max(0.1, controls.location_demand_factor);
   const items = (scenario.locations ?? []).flatMap((loc) =>
     (scenario.products ?? []).map((prod) => ({
       location_id: loc.location_id,
       product_id: prod,
       available_stock: loc.current_stock?.[prod] ?? 0,
-      base_demand: loc.base_demand?.[prod] ?? 50,
+      base_demand:
+        Math.round((loc.base_demand?.[prod] ?? 50) * demandFactor * 100) / 100,
       lead_time_hours: controls.route_disruption_active
         ? loc.lead_time_hours
-        : Math.max(4, Math.round((loc.lead_time_hours * 0.65) * 10) / 10),
+        : Math.max(4, Math.round(loc.lead_time_hours * 0.65 * 10) / 10),
     }))
   );
 
@@ -120,17 +142,30 @@ export function optimizePlan(
   const priorityMap = new Map<string, PriorityLevel>(
     (scenario.locations ?? []).map((l) => [l.location_id, l.priority])
   );
+  const priorityWeightMap = new Map<string, number>(
+    scenario.locations.map((l) => [l.location_id, l.priority_weight])
+  );
 
+  const stockFactor = Math.max(0, controls.warehouse_stock_factor);
+  const closedSet = new Set(controls.closed_routes ?? []);
   const disruptedRoutes: string[] = [];
-  if (controls.route_disruption_active) {
-    for (const loc of scenario.locations ?? []) {
-      for (const [whId, route] of Object.entries(loc.warehouse_routes ?? {})) {
-        if (route?.disrupted) {
-          disruptedRoutes.push(`${whId}->${loc.location_id}`);
-        }
+  const routes = (scenario.locations ?? []).flatMap((loc) =>
+    Object.entries(loc.warehouse_routes ?? {}).map(([whId, route]) => {
+      const routeKey = `${whId}->${loc.location_id}`;
+      const isDisrupted = controls.route_disruption_active && Boolean(route?.disrupted);
+      if (isDisrupted) {
+        disruptedRoutes.push(routeKey);
       }
-    }
-  }
+      return {
+        warehouse_id: whId,
+        location_id: loc.location_id,
+        cost_per_unit: route.cost_per_unit,
+        travel_time_hours: route.travel_time_hours,
+        disrupted: isDisrupted,
+        available: !closedSet.has(routeKey),
+      };
+    })
+  );
 
   return fetchJson<OptimizePlanResponse>("/plan/optimize", {
     method: "POST",
@@ -143,10 +178,16 @@ export function optimizePlan(
         available_stock: e.available_stock,
         shortage_gap: e.shortage_gap,
         priority: priorityMap.get(e.location_id) ?? "Medium",
+        priority_weight: priorityWeightMap.get(e.location_id),
       })),
       warehouses: (scenario.warehouses ?? []).map((wh) => ({
         warehouse_id: wh.warehouse_id,
-        available_stock: wh.available_stock ?? {},
+        available_stock: Object.fromEntries(
+          Object.entries(wh.available_stock ?? {}).map(([prod, qty]) => [
+            prod,
+            Math.round(qty * stockFactor * 100) / 100,
+          ])
+        ),
         dispatch_cost_per_unit: wh.dispatch_cost_per_unit,
       })),
       vehicles: (scenario.vehicles ?? []).map((v) => ({
@@ -155,6 +196,7 @@ export function optimizePlan(
         effective_capacity: v.base_capacity,
         winter_equipped: v.winter_equipped,
       })),
+      routes,
       route_constraints: {
         max_route_hours: scenario.route_constraints?.max_route_hours ?? 8.0,
         avoid_disrupted_routes_without_winter_gear:
@@ -162,6 +204,8 @@ export function optimizePlan(
             ?.avoid_disrupted_routes_without_winter_gear ?? true,
         vehicle_capacity_factor: controls.vehicle_capacity_factor,
         disrupted_routes: disruptedRoutes,
+        min_priority_fulfillment_ratio:
+          scenario.route_constraints.min_priority_fulfillment_ratio,
       },
     }),
   });
@@ -170,6 +214,7 @@ export function optimizePlan(
 export function triggerDemoAlert(
   payload?: {
     location_id?: string;
+    product_id?: string;
     risk_level?: RiskLevel;
     shortage_gap?: number;
     message?: string;
@@ -219,6 +264,10 @@ export function buildTownRollups(
     let highestRisk: RiskLevel = "Low";
     let maxScore = 0;
     const factorSet = new Set<string>();
+    const shapTotals = new Map<
+      string,
+      { label: string; valueSum: number; shapSum: number; count: number }
+    >();
 
     for (const r of rows) {
       if (RISK_RANK[r.risk_level] > RISK_RANK[highestRisk]) {
@@ -232,6 +281,18 @@ export function buildTownRollups(
           factorSet.add(f);
         }
       }
+      for (const fc of r.feature_contributions ?? []) {
+        const cur = shapTotals.get(fc.feature) ?? {
+          label: fc.label,
+          valueSum: 0,
+          shapSum: 0,
+          count: 0,
+        };
+        cur.valueSum += fc.feature_value;
+        cur.shapSum += fc.shap_value;
+        cur.count += 1;
+        shapTotals.set(fc.feature, cur);
+      }
     }
 
     if (shortageGap > 0) {
@@ -239,6 +300,25 @@ export function buildTownRollups(
     } else if (rows.length > 0) {
       factorSet.add("On-hand inventory covers forecast demand");
     }
+
+    const aggregatedContributions: FeatureContribution[] = Array.from(
+      shapTotals.entries()
+    )
+      .map(([feature, agg]) => {
+        const shapRounded = Math.round(agg.shapSum * 100) / 100;
+        return {
+          feature,
+          label: agg.label,
+          feature_value: Math.round((agg.valueSum / Math.max(agg.count, 1)) * 100) / 100,
+          shap_value: shapRounded,
+          direction: (shapRounded > 0.1
+            ? "increases_demand"
+            : shapRounded < -0.1
+            ? "decreases_demand"
+            : "neutral") as FeatureContribution["direction"],
+        };
+      })
+      .sort((a, b) => Math.abs(b.shap_value) - Math.abs(a.shap_value));
 
     return {
       location_id: locId,
@@ -249,6 +329,7 @@ export function buildTownRollups(
       risk_score: Math.round(maxScore * 1000) / 1000,
       risk_level: highestRisk,
       main_factors: Array.from(factorSet).slice(0, 3),
+      feature_contributions: aggregatedContributions,
     };
   });
 }
