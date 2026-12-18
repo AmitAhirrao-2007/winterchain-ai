@@ -1,5 +1,7 @@
 "use client";
 
+import { useEffect, useRef, useState } from "react";
+import { animate, motion } from "framer-motion";
 import type {
   OptimizePlanResponse,
   RiskEstimateResponse,
@@ -17,6 +19,46 @@ interface KpiStripProps {
   loading: boolean;
 }
 
+function AnimatedNumber({
+  value,
+  decimals = 0,
+  suffix = "",
+}: {
+  value: number;
+  decimals?: number;
+  suffix?: string;
+}) {
+  const [display, setDisplay] = useState<number>(value);
+  const prevRef = useRef<number>(value);
+
+  useEffect(() => {
+    const start = prevRef.current;
+    prevRef.current = value;
+    if (Math.abs(start - value) < 1e-6) {
+      return;
+    }
+    const controls = animate(start, value, {
+      duration: 0.45,
+      ease: [0.22, 1, 0.36, 1],
+      onUpdate: (latest) => setDisplay(latest),
+      onComplete: () => setDisplay(value),
+    });
+    return () => controls.stop();
+  }, [value]);
+
+  const formatted =
+    decimals > 0
+      ? display.toFixed(decimals)
+      : Math.round(display).toLocaleString();
+
+  return (
+    <span>
+      {formatted}
+      {suffix}
+    </span>
+  );
+}
+
 export function KpiStrip({
   scenario,
   controls,
@@ -28,17 +70,14 @@ export function KpiStrip({
   if (loading && !riskData) {
     return (
       <section
-        aria-label="Key Performance Indicators"
-        className="grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-4 gap-3"
+        aria-label="Network Overview and Key Performance Indicators"
+        className="winter-card rounded-sm grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-4 divide-y sm:divide-y-0 sm:divide-x divide-[#EDC5CE]"
       >
         {[0, 1, 2, 3].map((idx) => (
-          <div
-            key={idx}
-            className="bg-[#FFFFFF] border border-[#F3D1D7] rounded-lg p-4 space-y-2.5"
-          >
-            <div className="h-3 w-28 rounded rose-skeleton" />
-            <div className="h-7 w-24 rounded rose-skeleton" />
-            <div className="h-2.5 w-32 rounded rose-skeleton" />
+          <div key={idx} className="px-5 py-4 space-y-3">
+            <div className="h-2.5 w-28 rounded-xs rose-skeleton" />
+            <div className="h-8 w-24 rounded-xs rose-skeleton" />
+            <div className="h-2.5 w-32 rounded-xs rose-skeleton" />
           </div>
         ))}
       </section>
@@ -51,17 +90,18 @@ export function KpiStrip({
   const warehouseInventory = (scenario?.warehouses ?? []).reduce(
     (sum, wh) =>
       sum +
-      Object.values(wh.available_stock).reduce((s, qty) => s + qty, 0) *
+      Object.values(wh.available_stock ?? {}).reduce((s, qty) => s + qty, 0) *
         controls.warehouse_stock_factor,
     0
   );
-  const localInventory = riskData?.summary.total_available_stock ?? 0;
+  const localInventory = riskData?.summary?.total_available_stock ?? 0;
   const totalAvailableInventory = Math.round(warehouseInventory + localInventory);
 
-  const totalDemand = riskData?.summary.total_forecast_demand ?? 0;
+  const totalDemand = riskData?.summary?.total_forecast_demand ?? 0;
   const unmetUnits = planData
-    ? Object.values(planData.unmet_demand).reduce((s, v) => s + v, 0)
-    : riskData?.summary.total_shortage_gap ?? 0;
+    ? planData.total_unmet_demand ??
+      Object.values(planData.unmet_demand ?? {}).reduce((s, v) => s + v, 0)
+    : riskData?.summary?.total_shortage_gap ?? 0;
   const weightedUnmet = planData?.weighted_unmet_demand ?? unmetUnits;
   const fulfilledDemand = Math.max(0, totalDemand - unmetUnits);
   const coveragePct =
@@ -71,9 +111,12 @@ export function KpiStrip({
   const highRiskCount = townRollups.filter((t) => t.risk_level === "High").length;
 
   return (
-    <section aria-label="Network Overview and Key Performance Indicators" className="space-y-3">
-      {/* Network Topology & Inventory Overview Strip */}
-      <div className="bg-[#FFFFFF] border border-[#F3D1D7] rounded-lg px-4 py-2.5 flex flex-wrap items-center justify-between gap-x-6 gap-y-2 text-[12px]">
+    <section
+      aria-label="Network Overview and Key Performance Indicators"
+      className="space-y-3"
+    >
+      {/* Editorial Network & Telemetry Overview Strip */}
+      <div className="winter-card rounded-sm px-4 py-2.5 flex flex-wrap items-center justify-between gap-x-6 gap-y-2 text-[11.5px]">
         <div className="flex flex-wrap items-center gap-x-4 gap-y-1 tabular-nums">
           <span>
             <span className="text-[#7F5560]">Warehouses:</span>{" "}
@@ -81,14 +124,14 @@ export function KpiStrip({
               {totalWarehouses}
             </strong>
           </span>
-          <span className="text-[#F3D1D7]">|</span>
+          <span className="text-[#EDC5CE]">|</span>
           <span>
             <span className="text-[#7F5560]">Locations:</span>{" "}
             <strong className="font-semibold text-[#4C0519]">
               {totalLocations}
             </strong>
           </span>
-          <span className="text-[#F3D1D7]">|</span>
+          <span className="text-[#EDC5CE]">|</span>
           <span>
             <span className="text-[#7F5560]">Total Available Inventory:</span>{" "}
             <strong className="font-semibold text-[#4C0519]">
@@ -101,18 +144,18 @@ export function KpiStrip({
           </span>
         </div>
 
-        <div className="flex flex-wrap items-center gap-2 text-[11px] text-[#7F5560] tabular-nums">
-          <span className="rounded bg-[#FFF7F8] border border-[#F3D1D7] px-2 py-0.5">
+        <div className="flex flex-wrap items-center gap-2 font-mono text-[10.5px] text-[#7F5560] tabular-nums">
+          <span className="rounded-sm bg-[#FFF7F8] border border-[#EDC5CE] px-2 py-0.5">
             Cold {controls.cold_severity.toFixed(2)} ({controls.temperature_c.toFixed(1)}°C)
           </span>
-          <span className="rounded bg-[#FFF7F8] border border-[#F3D1D7] px-2 py-0.5">
+          <span className="rounded-sm bg-[#FFF7F8] border border-[#EDC5CE] px-2 py-0.5">
             Fog {controls.fog_density.toFixed(2)}
           </span>
           <span
-            className={`rounded border px-2 py-0.5 font-medium ${
+            className={`rounded-sm border px-2 py-0.5 font-medium ${
               controls.route_disruption_active
-                ? "bg-[#FFF1F2] border-[#F3D1D7] text-[#E11D48]"
-                : "bg-[#FDECEF] border-[#F3D1D7] text-[#9F1239]"
+                ? "bg-[#FFF1F2] border-[#FDA4AF] text-[#E11D48]"
+                : "bg-[#FDECEF] border-[#EDC5CE] text-[#9F1239]"
             }`}
           >
             Corridors: {controls.route_disruption_active ? "Disrupted" : "Clear"}
@@ -120,99 +163,118 @@ export function KpiStrip({
         </div>
       </div>
 
-      {/* 4 Primary KPI Cards */}
-      <div className="grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-4 gap-3">
+      {/* Broadsheet 4-Column KPI Strip */}
+      <div className="winter-card winter-card-interactive rounded-sm grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-4 divide-y sm:divide-y-0 sm:divide-x divide-[#EDC5CE]">
         {/* 1. Estimated Demand */}
-        <div className="bg-[#FFFFFF] border border-[#F3D1D7] rounded-lg p-4">
-          <div className="text-[11.5px] font-medium uppercase tracking-wider text-[#7F5560]">
+        <motion.div
+          initial={{ opacity: 0, y: 6 }}
+          animate={{ opacity: 1, y: 0 }}
+          transition={{ duration: 0.24, delay: 0 }}
+          className="px-5 py-4 transition-all duration-200 hover:-translate-y-0.5 hover:bg-[#FFF7F8]/60"
+        >
+          <div className="text-[10.5px] font-medium uppercase tracking-[0.14em] text-[#7F5560]">
             Estimated Demand
           </div>
-          <div className="mt-1.5 flex items-baseline gap-1.5 tabular-nums">
-            <span className="text-[24px] font-bold tracking-tight text-[#4C0519]">
-              {totalDemand.toLocaleString(undefined, {
-                maximumFractionDigits: 0,
-              })}
+          <div className="mt-2 flex items-baseline gap-2 tabular-nums">
+            <span className="font-editorial text-[34px] leading-none font-medium tracking-tight text-[#4C0519]">
+              <AnimatedNumber value={totalDemand} />
             </span>
-            <span className="text-[12px] text-[#7F5560]">units</span>
+            <span className="font-mono text-[11px] uppercase tracking-wider text-[#7F5560]">
+              units
+            </span>
           </div>
-          <p className="mt-1 text-[11.5px] text-[#7F5560]">
+          <p className="mt-2 text-[11.5px] text-[#7F5560]">
             Across {totalLocations} locations &amp; {scenario?.products.length ?? 4} essentials
           </p>
-        </div>
+        </motion.div>
 
         {/* 2. Overall Demand Coverage (%) */}
-        <div className="bg-[#FFFFFF] border border-[#F3D1D7] rounded-lg p-4">
-          <div className="text-[11.5px] font-medium uppercase tracking-wider text-[#7F5560]">
+        <motion.div
+          initial={{ opacity: 0, y: 6 }}
+          animate={{ opacity: 1, y: 0 }}
+          transition={{ duration: 0.24, delay: 0.04 }}
+          className="px-5 py-4 transition-all duration-200 hover:-translate-y-0.5 hover:bg-[#FFF7F8]/60"
+        >
+          <div className="text-[10.5px] font-medium uppercase tracking-[0.14em] text-[#7F5560]">
             Overall Demand Coverage
           </div>
-          <div className="mt-1.5 flex items-baseline gap-1.5 tabular-nums">
-            <span className="text-[24px] font-bold tracking-tight text-[#9F1239]">
-              {coveragePct.toFixed(1)}%
+          <div className="mt-2 flex items-baseline gap-1.5 tabular-nums">
+            <span className="font-editorial text-[34px] leading-none font-medium tracking-tight text-[#4C0519]">
+              <AnimatedNumber value={coveragePct} decimals={1} suffix="%" />
             </span>
           </div>
-          <p className="mt-1 text-[11.5px] text-[#7F5560] tabular-nums">
+          <p className="mt-2 text-[11.5px] text-[#7F5560] tabular-nums">
             {fulfilledDemand.toLocaleString(undefined, {
               maximumFractionDigits: 0,
             })}{" "}
-            /{" "}
+            of{" "}
             {totalDemand.toLocaleString(undefined, {
               maximumFractionDigits: 0,
             })}{" "}
             units fulfilled
           </p>
-        </div>
+        </motion.div>
 
         {/* 3. Unmet Demand */}
-        <div className="bg-[#FFFFFF] border border-[#F3D1D7] rounded-lg p-4">
-          <div className="text-[11.5px] font-medium uppercase tracking-wider text-[#7F5560]">
+        <motion.div
+          initial={{ opacity: 0, y: 6 }}
+          animate={{ opacity: 1, y: 0 }}
+          transition={{ duration: 0.24, delay: 0.08 }}
+          className="px-5 py-4 transition-all duration-200 hover:-translate-y-0.5 hover:bg-[#FFF7F8]/60"
+        >
+          <div className="text-[10.5px] font-medium uppercase tracking-[0.14em] text-[#7F5560]">
             Unmet Demand
           </div>
-          <div className="mt-1.5 flex items-baseline gap-1.5 tabular-nums">
+          <div className="mt-2 flex items-baseline gap-2 tabular-nums">
             <span
-              className={`text-[24px] font-bold tracking-tight ${
+              className={`font-editorial text-[34px] leading-none font-medium tracking-tight ${
                 unmetUnits > 0 ? "text-[#E11D48]" : "text-[#4C0519]"
               }`}
             >
-              {unmetUnits.toLocaleString(undefined, {
-                maximumFractionDigits: 0,
-              })}
+              <AnimatedNumber value={unmetUnits} />
             </span>
-            <span className="text-[12px] text-[#7F5560]">
-              units ({weightedUnmet.toFixed(0)} weighted)
+            <span className="font-mono text-[11px] uppercase tracking-wider text-[#7F5560]">
+              u ({Math.round(weightedUnmet)} w)
             </span>
           </div>
-          <p className="mt-1 text-[11.5px] text-[#7F5560] tabular-nums">
+          <p className="mt-2 text-[11.5px] text-[#7F5560] tabular-nums">
             Pre-dispatch gap:{" "}
-            {(riskData?.summary.total_shortage_gap ?? 0).toLocaleString(undefined, {
-              maximumFractionDigits: 0,
-            })}{" "}
-            units
+            {(riskData?.summary?.total_shortage_gap ?? 0).toLocaleString(
+              undefined,
+              { maximumFractionDigits: 0 }
+            )}{" "}
+            u
           </p>
-        </div>
+        </motion.div>
 
         {/* 4. High-Risk Locations */}
-        <div className="bg-[#FFFFFF] border border-[#F3D1D7] rounded-lg p-4">
-          <div className="text-[11.5px] font-medium uppercase tracking-wider text-[#7F5560]">
+        <motion.div
+          initial={{ opacity: 0, y: 6 }}
+          animate={{ opacity: 1, y: 0 }}
+          transition={{ duration: 0.24, delay: 0.12 }}
+          className="px-5 py-4 transition-all duration-200 hover:-translate-y-0.5 hover:bg-[#FFF7F8]/60"
+        >
+          <div className="text-[10.5px] font-medium uppercase tracking-[0.14em] text-[#7F5560]">
             High-Risk Locations
           </div>
-          <div className="mt-1.5 flex items-baseline gap-1 tabular-nums">
+          <div className="mt-2 flex items-baseline gap-1.5 tabular-nums">
             <span
-              className={`text-[24px] font-bold tracking-tight ${
-                highRiskCount > 0 ? "text-[#E11D48]" : "text-[#9F1239]"
+              className={`font-editorial text-[34px] leading-none font-medium tracking-tight ${
+                highRiskCount > 0 ? "text-[#E11D48]" : "text-[#4C0519]"
               }`}
             >
-              {highRiskCount}
+              <AnimatedNumber value={highRiskCount} />
             </span>
-            <span className="text-[16px] font-semibold text-[#7F5560]">
+            <span className="font-mono text-[14px] font-medium text-[#7F5560]">
               / {totalLocations}
             </span>
           </div>
-          <p className="mt-1 text-[11.5px] text-[#7F5560]">
+          <p className="mt-2 text-[11.5px] text-[#7F5560]">
             {highRiskCount > 0
-              ? "Immediate dispatch recommended"
+              ? "Priority dispatch required"
               : "Within local stock threshold"}
           </p>
-        </div>
+        </motion.div>
       </div>
     </section>
   );

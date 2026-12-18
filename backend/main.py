@@ -8,6 +8,7 @@ import os
 from pathlib import Path
 import re
 from typing import Any, Literal, Optional, Union
+
 from fastapi import FastAPI, HTTPException
 from fastapi.middleware.cors import CORSMiddleware
 import numpy as np
@@ -93,17 +94,23 @@ class ModelRegistry:
             self.loaded = False
             logger.warning("WinterSignal model artifacts missing at %s", MODEL_PATH)
             return
-        with open(META_PATH, "r", encoding="utf-8") as f:
-            self.meta = json.load(f)
-        regressor = xgb.XGBRegressor()
-        regressor.load_model(MODEL_PATH)
-        self.model = regressor
-        self.loaded = True
-        logger.info(
-            "Loaded WinterSignal model (%s, best_iteration=%s)",
-            self.meta.get("model_version"),
-            self.meta.get("best_iteration"),
-        )
+        try:
+            with open(META_PATH, "r", encoding="utf-8") as f:
+                self.meta = json.load(f)
+            regressor = xgb.XGBRegressor()
+            regressor.load_model(MODEL_PATH)
+            self.model = regressor
+            self.loaded = True
+            logger.info(
+                "Loaded WinterSignal model (%s, best_iteration=%s)",
+                self.meta.get("model_version"),
+                self.meta.get("best_iteration"),
+            )
+        except (OSError, json.JSONDecodeError, ValueError) as exc:
+            logger.warning("Failed to load WinterSignal model artifacts: %s", exc)
+            self.model = None
+            self.meta = {}
+            self.loaded = False
 
 
 registry = ModelRegistry()
@@ -146,21 +153,26 @@ app = FastAPI(
     lifespan=lifespan,
 )
 
-raw_cors = os.environ.get(
-    "CORS_ORIGINS", "http://localhost:3000,http://127.0.0.1:3000"
-).strip()
-cors_origins = (
-    ["*"]
-    if raw_cors == "*"
-    else [o.strip() for o in raw_cors.split(",") if o.strip()]
-)
+def _build_cors_origins() -> list[str]:
+    """Build CORS origins supporting local dev, CORS_ORIGINS, and FRONTEND_ORIGIN."""
+    raw_cors = os.environ.get("CORS_ORIGINS", "").strip() or os.getenv("FRONTEND_ORIGIN", "").strip()
+    if raw_cors == "*":
+        return ["*"]
+    origins = ["http://localhost:3000", "http://127.0.0.1:3000"]
+    if raw_cors:
+        for origin in raw_cors.split(","):
+            cleaned = origin.strip().rstrip("/")
+            if cleaned and cleaned not in origins:
+                origins.append(cleaned)
+    return origins
+
 
 app.add_middleware(
     CORSMiddleware,
-    allow_origins=cors_origins,
+    allow_origins=_build_cors_origins(),
     allow_origin_regex=r"https://.*\.amplifyapp\.com",
     allow_credentials=False,
-    allow_methods=["*"],
+    allow_methods=["GET", "POST", "OPTIONS"],
     allow_headers=["*"],
 )
 
@@ -585,8 +597,14 @@ def list_scenarios() -> dict[str, Any]:
             SCENARIOS_DIR.glob("*.json"),
             key=lambda p: (preferred_order.get(p.stem, 99), p.stem),
         ):
-            with open(path, "r", encoding="utf-8") as f:
-                data = json.load(f)
+            try:
+                with open(path, "r", encoding="utf-8") as f:
+                    data = json.load(f)
+            except (OSError, json.JSONDecodeError) as exc:
+                raise HTTPException(
+                    status_code=500,
+                    detail=f"Failed to read scenario file '{path.name}': {exc}",
+                ) from exc
             scenarios.append(
                 {
                     "scenario_id": data.get("scenario_id", path.stem),
@@ -605,8 +623,14 @@ def get_scenario(scenario_id: str) -> dict[str, Any]:
     scenario_path = SCENARIOS_DIR / f"{scenario_id}.json"
     if not scenario_path.exists():
         raise HTTPException(status_code=404, detail=f"Scenario '{scenario_id}' not found.")
-    with open(scenario_path, "r", encoding="utf-8") as f:
-        return json.load(f)
+    try:
+        with open(scenario_path, "r", encoding="utf-8") as f:
+            return json.load(f)
+    except (OSError, json.JSONDecodeError) as exc:
+        raise HTTPException(
+            status_code=500,
+            detail=f"Failed to parse scenario '{scenario_id}': {exc}",
+        ) from exc
 
 
 @app.post("/scenarios/{scenario_id}/snapshot")
@@ -828,19 +852,27 @@ def optimize_plan(request: OptimizePlanRequest) -> OptimizePlanResponse:
         for r in request.routes
     }
 
-    result = solve_winterflow(
-        demands=demand_specs,
-        warehouses=wh_specs,
-        vehicles=veh_specs,
-        routes=route_specs,
-        disrupted_routes=set(request.route_constraints.disrupted_routes),
-        max_route_hours=float(request.route_constraints.max_route_hours),
-        avoid_disrupted_without_winter_gear=bool(
-            request.route_constraints.avoid_disrupted_routes_without_winter_gear
-        ),
-        vehicle_capacity_factor=float(request.route_constraints.vehicle_capacity_factor),
-        min_priority_fulfillment_ratio=request.route_constraints.min_priority_fulfillment_ratio,
-    )
+    try:
+        result = solve_winterflow(
+            demands=demand_specs,
+            warehouses=wh_specs,
+            vehicles=veh_specs,
+            routes=route_specs,
+            disrupted_routes=set(request.route_constraints.disrupted_routes),
+            max_route_hours=float(request.route_constraints.max_route_hours),
+            avoid_disrupted_without_winter_gear=bool(
+                request.route_constraints.avoid_disrupted_routes_without_winter_gear
+            ),
+            vehicle_capacity_factor=float(request.route_constraints.vehicle_capacity_factor),
+            min_priority_fulfillment_ratio=request.route_constraints.min_priority_fulfillment_ratio,
+        )
+    except ValueError as exc:
+        raise HTTPException(status_code=422, detail=str(exc)) from exc
+    except Exception as exc:
+        raise HTTPException(
+            status_code=500,
+            detail=f"WinterFlow optimization failed: {exc}",
+        ) from exc
 
     logger.info(
         "WinterFlow /plan/optimize status=%s engine=%s allocated=%.2f unmet=%.2f",

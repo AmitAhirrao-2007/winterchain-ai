@@ -166,6 +166,10 @@ export interface OptimizePlanResponse {
   objective_breakdown?: ObjectiveBreakdown;
   binding_constraints?: string[];
   notes: string;
+  total_shipped?: number;
+  total_unmet_demand?: number;
+  total_delivery_cost?: number;
+  capacity_violations?: number;
 }
 
 export interface AlertTestResponse {

@@ -57,7 +57,7 @@ function countCapacityViolations(
 
   const vehicleLoads = new Map<string, number>();
   const whProdLoads = new Map<string, number>();
-  for (const alloc of planData.allocations) {
+  for (const alloc of planData.allocations ?? []) {
     if (alloc.vehicle_id) {
       vehicleLoads.set(
         alloc.vehicle_id,
@@ -68,14 +68,14 @@ function countCapacityViolations(
     whProdLoads.set(key, (whProdLoads.get(key) ?? 0) + alloc.allocated_units);
   }
 
-  for (const v of scenario.vehicles) {
+  for (const v of scenario.vehicles ?? []) {
     const load = vehicleLoads.get(v.vehicle_id) ?? 0;
     const limit = v.base_capacity * controls.vehicle_capacity_factor;
     if (load > limit + 0.05) violations += 1;
   }
 
-  for (const wh of scenario.warehouses) {
-    for (const [prod, stock] of Object.entries(wh.available_stock)) {
+  for (const wh of scenario.warehouses ?? []) {
+    for (const [prod, stock] of Object.entries(wh.available_stock ?? {})) {
       const load = whProdLoads.get(`${wh.warehouse_id}:${prod}`) ?? 0;
       const limit = stock * controls.warehouse_stock_factor;
       if (load > limit + 0.05) violations += 1;
@@ -118,7 +118,8 @@ export function ApprovalAuditTab({
   );
 
   const unmetTotal = planData
-    ? Object.values(planData.unmet_demand).reduce((s, v) => s + v, 0)
+    ? planData.total_unmet_demand ??
+      Object.values(planData.unmet_demand ?? {}).reduce((s, v) => s + v, 0)
     : 0;
 
   const capacityViolations = countCapacityViolations(
@@ -150,25 +151,28 @@ export function ApprovalAuditTab({
   };
 
   return (
-    <div className="space-y-5">
+    <div className="space-y-6">
       <div>
-        <h3 className="text-[14px] font-semibold tracking-tight text-[#4C0519]">
+        <div className="text-[10.5px] font-medium uppercase tracking-[0.14em] text-[#7F5560]">
+          Governance &amp; Alerting
+        </div>
+        <h3 className="font-editorial text-[22px] leading-tight font-medium tracking-tight text-[#4C0519] mt-1">
           Human-in-the-Loop Approval Center &amp; Threshold Alerts
         </h3>
-        <p className="text-[12px] text-[#7F5560]">
+        <p className="text-[12px] text-[#7F5560] mt-0.5">
           Explicit operator review, shortage breach monitoring, and AWS SNS / S3 integration status
         </p>
       </div>
 
       {/* Operator Review Card */}
-      <div className="bg-[#FFFFFF] border border-[#F3D1D7] rounded-lg p-5 space-y-4">
-        <div className="flex flex-wrap items-start justify-between gap-4 pb-4 border-b border-[#F3D1D7]">
+      <div className="winter-card rounded-sm p-5 space-y-4">
+        <div className="flex flex-wrap items-start justify-between gap-4 pb-4 border-b border-[#EDC5CE]">
           <div className="space-y-1">
             <div className="inline-flex items-center gap-2 text-[13px] font-semibold text-[#4C0519]">
               <ShieldCheck className="w-4 h-4 text-[#9F1239]" />
               Dispatch Sign-Off Review
               {planData && (
-                <span className="font-mono text-[11px] font-medium px-2 py-0.5 rounded bg-[#FFF7F8] border border-[#F3D1D7] text-[#9F1239]">
+                <span className="font-mono text-[10.5px] font-medium px-2 py-0.5 rounded-sm bg-[#FFF7F8] border border-[#EDC5CE] text-[#9F1239]">
                   {planData.solver_status}
                 </span>
               )}
@@ -184,7 +188,7 @@ export function ApprovalAuditTab({
               onClick={onApprovePlan}
               disabled={!planData}
               aria-pressed={approvalStatus === "approved"}
-              className={`inline-flex items-center gap-1.5 rounded-md px-3.5 py-2 text-[12.5px] font-semibold transition-colors cursor-pointer disabled:opacity-50 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#9F1239] ${
+              className={`inline-flex items-center gap-1.5 rounded-sm px-3.5 py-2 text-[12.5px] font-semibold transition-colors cursor-pointer disabled:opacity-50 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#9F1239] ${
                 approvalStatus === "approved"
                   ? "bg-[#9F1239] text-[#FFFFFF] border border-[#9F1239]"
                   : "bg-[#9F1239] hover:bg-[#881337] text-[#FFFFFF]"
@@ -199,7 +203,7 @@ export function ApprovalAuditTab({
               onClick={onRejectPlan}
               disabled={!planData}
               aria-pressed={approvalStatus === "rejected"}
-              className={`inline-flex items-center gap-1.5 rounded-md px-3.5 py-2 text-[12.5px] font-semibold border transition-colors cursor-pointer disabled:opacity-50 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#9F1239] ${
+              className={`inline-flex items-center gap-1.5 rounded-sm px-3.5 py-2 text-[12.5px] font-semibold border transition-colors cursor-pointer disabled:opacity-50 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#9F1239] ${
                 approvalStatus === "rejected"
                   ? "bg-[#E11D48] text-[#FFFFFF] border-[#E11D48]"
                   : "bg-[#FFFFFF] hover:bg-[#FFF1F2] text-[#E11D48] border-[#FDA4AF]"
@@ -213,7 +217,7 @@ export function ApprovalAuditTab({
               <button
                 type="button"
                 onClick={onResetApproval}
-                className="inline-flex items-center rounded-md px-2.5 py-2 text-[12px] font-medium text-[#7F5560] hover:text-[#4C0519] border border-[#F3D1D7] bg-[#FFF7F8] hover:bg-[#FDECEF] cursor-pointer"
+                className="inline-flex items-center rounded-sm px-2.5 py-2 text-[12px] font-medium text-[#7F5560] hover:text-[#4C0519] border border-[#EDC5CE] bg-[#FFF7F8] hover:bg-[#FDECEF] cursor-pointer"
               >
                 Clear
               </button>
@@ -235,68 +239,70 @@ export function ApprovalAuditTab({
             value={rejectionReason}
             onChange={(e) => onRejectionReasonChange(e.target.value)}
             placeholder="Optional note or rejection reason (e.g., await winterized truck TRK-05)"
-            className="flex-1 rounded-md border border-[#F3D1D7] bg-[#FFF7F8] px-3 py-1.5 text-[12px] text-[#4C0519] placeholder:text-[#7F5560]/60 focus:outline-2 focus:outline-[#9F1239]"
+            className="flex-1 rounded-sm border border-[#EDC5CE] bg-[#FFF7F8] px-3 py-1.5 text-[12px] text-[#4C0519] placeholder:text-[#7F5560]/60 focus:outline-2 focus:outline-[#9F1239]"
           />
         </div>
 
         {/* Summary Grid */}
         <dl className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-4 text-[12.5px] tabular-nums">
           <div>
-            <dt className="text-[11px] uppercase tracking-wider text-[#7F5560]">
+            <dt className="text-[10.5px] uppercase tracking-[0.12em] text-[#7F5560]">
               Forecast Demand
             </dt>
-            <dd className="mt-1 text-[16px] font-semibold text-[#4C0519]">
-              {(riskData?.summary.total_forecast_demand ?? 0).toLocaleString(
+            <dd className="mt-1 font-editorial text-[20px] font-medium text-[#4C0519]">
+              {(riskData?.summary?.total_forecast_demand ?? 0).toLocaleString(
                 undefined,
                 { maximumFractionDigits: 1 }
               )}{" "}
-              units
+              <span className="font-mono text-[11px] text-[#7F5560]">units</span>
             </dd>
           </div>
 
           <div>
-            <dt className="text-[11px] uppercase tracking-wider text-[#7F5560]">
+            <dt className="text-[10.5px] uppercase tracking-[0.12em] text-[#7F5560]">
               Proposed Allocation
             </dt>
-            <dd className="mt-1 text-[16px] font-semibold text-[#4C0519]">
+            <dd className="mt-1 font-editorial text-[20px] font-medium text-[#4C0519]">
               {(planData?.total_allocated_units ?? 0).toLocaleString(undefined, {
                 maximumFractionDigits: 1,
               })}{" "}
-              units ({planData?.allocations.length ?? 0} legs)
+              <span className="font-mono text-[11px] text-[#7F5560]">
+                u ({planData?.allocations?.length ?? 0} legs)
+              </span>
             </dd>
           </div>
 
           <div>
-            <dt className="text-[11px] uppercase tracking-wider text-[#7F5560]">
+            <dt className="text-[10.5px] uppercase tracking-[0.12em] text-[#7F5560]">
               Unmet Demand
             </dt>
             <dd
-              className={`mt-1 text-[16px] font-semibold ${
+              className={`mt-1 font-editorial text-[20px] font-medium ${
                 unmetTotal > 0 ? "text-[#E11D48]" : "text-[#9F1239]"
               }`}
             >
               {unmetTotal.toLocaleString(undefined, {
                 maximumFractionDigits: 1,
               })}{" "}
-              units
+              <span className="font-mono text-[11px] text-[#7F5560]">units</span>
             </dd>
           </div>
 
           <div>
-            <dt className="text-[11px] uppercase tracking-wider text-[#7F5560]">
+            <dt className="text-[10.5px] uppercase tracking-[0.12em] text-[#7F5560]">
               Scenario Response Time
             </dt>
-            <dd className="mt-1 text-[16px] font-semibold text-[#9F1239]">
+            <dd className="mt-1 font-mono text-[15px] font-semibold text-[#9F1239]">
               {responseTimeMs !== null ? `${responseTimeMs} ms` : "—"}
             </dd>
           </div>
 
           <div>
-            <dt className="text-[11px] uppercase tracking-wider text-[#7F5560]">
+            <dt className="text-[10.5px] uppercase tracking-[0.12em] text-[#7F5560]">
               Capacity Violations
             </dt>
             <dd
-              className={`mt-1 text-[16px] font-semibold ${
+              className={`mt-1 font-mono text-[15px] font-semibold ${
                 capacityViolations > 0 ? "text-[#E11D48]" : "text-[#4C0519]"
               }`}
             >
@@ -305,10 +311,10 @@ export function ApprovalAuditTab({
           </div>
 
           <div>
-            <dt className="text-[11px] uppercase tracking-wider text-[#7F5560]">
+            <dt className="text-[10.5px] uppercase tracking-[0.12em] text-[#7F5560]">
               High-Risk Priority Towns
             </dt>
-            <dd className="mt-1 text-[14px] font-semibold text-[#4C0519]">
+            <dd className="mt-1 text-[13.5px] font-semibold text-[#4C0519]">
               {highRiskTowns.length > 0 ? highRiskTowns.join(", ") : "None"}
             </dd>
           </div>
@@ -318,12 +324,12 @@ export function ApprovalAuditTab({
         <div
           role="status"
           aria-live="polite"
-          className={`rounded-md border px-3.5 py-2.5 text-[12px] flex flex-wrap items-center justify-between gap-2 ${
+          className={`rounded-sm border px-3.5 py-2.5 text-[12px] flex flex-wrap items-center justify-between gap-2 ${
             approvalStatus === "approved"
               ? "bg-[#FDECEF] border-[#9F1239] text-[#4C0519]"
               : approvalStatus === "rejected"
               ? "bg-[#FFF1F2] border-[#E11D48] text-[#9F1239]"
-              : "bg-[#FFF7F8] border-[#F3D1D7] text-[#7F5560]"
+              : "bg-[#FFF7F8] border-[#EDC5CE] text-[#7F5560]"
           }`}
         >
           <span>
@@ -335,7 +341,7 @@ export function ApprovalAuditTab({
                 }`
               : "Pending operator review. Parameter adjustments automatically reset approval status."}
           </span>
-          <span className="font-mono text-[11.5px] tabular-nums text-[#9F1239]">
+          <span className="font-mono text-[11px] tabular-nums text-[#9F1239]">
             {approvalStatus === "approved" && approvalTimestamp
               ? `Approved at ${approvalTimestamp}`
               : approvalStatus === "rejected" && approvalTimestamp
@@ -346,8 +352,8 @@ export function ApprovalAuditTab({
       </div>
 
       {/* Threshold Breaches & AWS SNS / S3 Alerts Section */}
-      <div className="bg-[#FFFFFF] border border-[#F3D1D7] rounded-lg p-5 space-y-4">
-        <div className="flex flex-wrap items-start justify-between gap-3 pb-3 border-b border-[#F3D1D7]">
+      <div className="winter-card rounded-sm p-5 space-y-4">
+        <div className="flex flex-wrap items-start justify-between gap-3 pb-3 border-b border-[#EDC5CE]">
           <div>
             <div className="inline-flex items-center gap-2 text-[13.5px] font-semibold text-[#4C0519]">
               <AlertTriangle className="w-4 h-4 text-[#E11D48]" />
@@ -372,7 +378,7 @@ export function ApprovalAuditTab({
               type="button"
               onClick={onTriggerAlert}
               disabled={isAlertSending}
-              className="inline-flex items-center gap-1.5 rounded-md bg-[#9F1239] hover:bg-[#881337] disabled:opacity-55 text-[#FFFFFF] text-[12px] font-semibold px-3 py-1.5 cursor-pointer"
+              className="inline-flex items-center gap-1.5 rounded-sm bg-[#9F1239] hover:bg-[#881337] disabled:opacity-55 text-[#FFFFFF] text-[12px] font-semibold px-3 py-1.5 cursor-pointer"
             >
               <Bell className="w-3.5 h-3.5" />
               {isAlertSending ? "Sending..." : "Test Threshold Alert"}
@@ -382,7 +388,7 @@ export function ApprovalAuditTab({
               type="button"
               onClick={() => onSaveSnapshot(activePayloadSnapshot)}
               disabled={isSnapshotUploading}
-              className="inline-flex items-center gap-1.5 rounded-md bg-[#FFFFFF] hover:bg-[#FDECEF] border border-[#F3D1D7] text-[#9F1239] text-[12px] font-medium px-3 py-1.5 cursor-pointer disabled:opacity-55"
+              className="inline-flex items-center gap-1.5 rounded-sm bg-[#FFFFFF] hover:bg-[#FDECEF] border border-[#EDC5CE] text-[#9F1239] text-[12px] font-medium px-3 py-1.5 cursor-pointer disabled:opacity-55"
             >
               <CloudUpload className="w-3.5 h-3.5" />
               {isSnapshotUploading ? "Saving..." : "Sync S3 Snapshot"}
@@ -390,23 +396,22 @@ export function ApprovalAuditTab({
           </div>
         </div>
 
-        {/* Active Breaches List */}
         {thresholdBreaches.length > 0 ? (
           <div className="flex flex-wrap gap-2">
             {thresholdBreaches.map((item) => (
               <span
                 key={`${item.location_id}-${item.product_id}`}
-                className={`inline-flex items-center gap-1.5 rounded-md border px-2.5 py-1 text-[11.5px] tabular-nums ${
+                className={`inline-flex items-center gap-1.5 rounded-sm border px-2.5 py-1 text-[11.5px] tabular-nums ${
                   item.risk_level === "High"
                     ? "bg-[#FFF1F2] border-[#FDA4AF] text-[#9F1239]"
-                    : "bg-[#FFF7F8] border-[#F3D1D7] text-[#4C0519]"
+                    : "bg-[#FFF7F8] border-[#EDC5CE] text-[#4C0519]"
                 }`}
               >
                 <span className="font-semibold">{item.location_id}</span>
                 <span className="text-[#7F5560]">·</span>
                 <span>{formatProductName(item.product_id)}</span>
                 <span
-                  className={`font-semibold ${
+                  className={`font-mono font-semibold ${
                     item.risk_level === "High" ? "text-[#E11D48]" : "text-[#9F1239]"
                   }`}
                 >
@@ -421,22 +426,21 @@ export function ApprovalAuditTab({
           </p>
         )}
 
-        {/* Latest Backend Alert Response */}
         {lastAlertResponse && (
           <div
             role="status"
             aria-live="polite"
-            className="rounded-md border border-[#F3D1D7] bg-[#FFF7F8] p-3 text-[12px] space-y-1"
+            className="rounded-sm border border-[#EDC5CE] bg-[#FFF7F8] p-3 text-[12px] space-y-1"
           >
             <div className="flex flex-wrap items-center justify-between gap-2">
               <span className="font-semibold text-[#4C0519]">
                 Latest Alert Response
               </span>
               <span
-                className={`font-mono text-[10.5px] uppercase px-2 py-0.5 rounded border ${
+                className={`font-mono text-[10.5px] uppercase px-2 py-0.5 rounded-sm border ${
                   lastAlertResponse.mode === "aws_sns"
                     ? "bg-[#9F1239] text-[#FFFFFF] border-[#9F1239]"
-                    : "bg-[#FDECEF] text-[#9F1239] border-[#F3D1D7]"
+                    : "bg-[#FDECEF] text-[#9F1239] border-[#EDC5CE]"
                 }`}
               >
                 {lastAlertResponse.mode === "aws_sns"
@@ -454,9 +458,9 @@ export function ApprovalAuditTab({
         )}
 
         {lastSnapshotResponse && (
-          <div className="rounded-md border border-[#F3D1D7] bg-[#FFF7F8] px-3 py-2 text-[11.5px] text-[#4C0519] flex flex-wrap items-center justify-between gap-2">
+          <div className="rounded-sm border border-[#EDC5CE] bg-[#FFF7F8] px-3 py-2 text-[11.5px] text-[#4C0519] flex flex-wrap items-center justify-between gap-2">
             <span>{lastSnapshotResponse.message}</span>
-            <span className="font-mono text-[10.5px] uppercase px-2 py-0.5 rounded bg-[#FDECEF] text-[#9F1239] border border-[#F3D1D7]">
+            <span className="font-mono text-[10px] uppercase px-2 py-0.5 rounded-sm bg-[#FDECEF] text-[#9F1239] border border-[#EDC5CE]">
               {lastSnapshotResponse.mode}
             </span>
           </div>
@@ -464,7 +468,7 @@ export function ApprovalAuditTab({
       </div>
 
       {/* Collapsible Scenario JSON Snapshot Viewer */}
-      <div className="bg-[#FFFFFF] border border-[#F3D1D7] rounded-lg overflow-hidden">
+      <div className="winter-card rounded-sm overflow-hidden">
         <button
           type="button"
           onClick={() => setSnapshotOpen((prev) => !prev)}
@@ -493,7 +497,7 @@ export function ApprovalAuditTab({
         </button>
 
         {snapshotOpen && (
-          <div className="border-t border-[#F3D1D7] bg-[#FFF7F8] p-4">
+          <div className="border-t border-[#EDC5CE] bg-[#FFF7F8] p-4">
             <pre className="font-mono text-[11.5px] leading-relaxed text-[#4C0519] overflow-x-auto max-h-[420px] tabular-nums">
               {JSON.stringify(activePayloadSnapshot, null, 2)}
             </pre>

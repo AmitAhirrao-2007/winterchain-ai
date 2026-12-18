@@ -45,6 +45,13 @@ export function deriveTemperatureC(coldSeverity: number): number {
   return Math.round((4.5 - 33.0 * coldSeverity) * 10) / 10;
 }
 
+export function isAbortError(err: unknown): boolean {
+  return (
+    (err instanceof DOMException && err.name === "AbortError") ||
+    (err instanceof Error && err.name === "AbortError")
+  );
+}
+
 async function fetchJson<T>(path: string, init?: RequestInit): Promise<T> {
   const res = await fetch(`${API_BASE}${path}`, {
     ...init,
@@ -61,8 +68,8 @@ async function fetchJson<T>(path: string, init?: RequestInit): Promise<T> {
   return (await res.json()) as T;
 }
 
-export function getHealth(): Promise<HealthResponse> {
-  return fetchJson<HealthResponse>("/health");
+export function getHealth(signal?: AbortSignal): Promise<HealthResponse> {
+  return fetchJson<HealthResponse>("/health", { signal });
 }
 
 export function getAwsStatus(): Promise<AwsStatusResponse> {
@@ -70,9 +77,13 @@ export function getAwsStatus(): Promise<AwsStatusResponse> {
 }
 
 export function getScenario(
-  scenarioId = "default_cold_snap"
+  scenarioId = "default_cold_snap",
+  signal?: AbortSignal
 ): Promise<ScenarioData> {
-  return fetchJson<ScenarioData>(`/scenarios/${encodeURIComponent(scenarioId)}`);
+  return fetchJson<ScenarioData>(
+    `/scenarios/${encodeURIComponent(scenarioId)}`,
+    { signal }
+  );
 }
 
 export function saveScenarioSnapshot(
@@ -90,16 +101,17 @@ export function saveScenarioSnapshot(
 
 export function estimateRisk(
   scenario: ScenarioData,
-  controls: WhatIfControls
+  controls: WhatIfControls,
+  signal?: AbortSignal
 ): Promise<RiskEstimateResponse> {
   const demandFactor = Math.max(0.1, controls.location_demand_factor);
-  const items = scenario.locations.flatMap((loc) =>
-    scenario.products.map((prod) => ({
+  const items = (scenario.locations ?? []).flatMap((loc) =>
+    (scenario.products ?? []).map((prod) => ({
       location_id: loc.location_id,
       product_id: prod,
-      available_stock: loc.current_stock[prod] ?? 0,
+      available_stock: loc.current_stock?.[prod] ?? 0,
       base_demand:
-        Math.round((loc.base_demand[prod] ?? 50) * demandFactor * 100) / 100,
+        Math.round((loc.base_demand?.[prod] ?? 50) * demandFactor * 100) / 100,
       lead_time_hours: controls.route_disruption_active
         ? loc.lead_time_hours
         : Math.max(4, Math.round(loc.lead_time_hours * 0.65 * 10) / 10),
@@ -108,6 +120,7 @@ export function estimateRisk(
 
   return fetchJson<RiskEstimateResponse>("/risk/estimate", {
     method: "POST",
+    signal,
     body: JSON.stringify({
       cold_severity: controls.cold_severity,
       fog_density: controls.fog_density,
@@ -123,10 +136,11 @@ export function estimateRisk(
 export function optimizePlan(
   scenario: ScenarioData,
   estimates: RiskEstimateItem[],
-  controls: WhatIfControls
+  controls: WhatIfControls,
+  signal?: AbortSignal
 ): Promise<OptimizePlanResponse> {
   const priorityMap = new Map<string, PriorityLevel>(
-    scenario.locations.map((l) => [l.location_id, l.priority])
+    (scenario.locations ?? []).map((l) => [l.location_id, l.priority])
   );
   const priorityWeightMap = new Map<string, number>(
     scenario.locations.map((l) => [l.location_id, l.priority_weight])
@@ -135,10 +149,10 @@ export function optimizePlan(
   const stockFactor = Math.max(0, controls.warehouse_stock_factor);
   const closedSet = new Set(controls.closed_routes ?? []);
   const disruptedRoutes: string[] = [];
-  const routes = scenario.locations.flatMap((loc) =>
-    Object.entries(loc.warehouse_routes).map(([whId, route]) => {
+  const routes = (scenario.locations ?? []).flatMap((loc) =>
+    Object.entries(loc.warehouse_routes ?? {}).map(([whId, route]) => {
       const routeKey = `${whId}->${loc.location_id}`;
-      const isDisrupted = controls.route_disruption_active && route.disrupted;
+      const isDisrupted = controls.route_disruption_active && Boolean(route?.disrupted);
       if (isDisrupted) {
         disruptedRoutes.push(routeKey);
       }
@@ -155,8 +169,9 @@ export function optimizePlan(
 
   return fetchJson<OptimizePlanResponse>("/plan/optimize", {
     method: "POST",
+    signal,
     body: JSON.stringify({
-      demand_estimates: estimates.map((e) => ({
+      demand_estimates: (estimates ?? []).map((e) => ({
         location_id: e.location_id,
         product_id: e.product_id,
         forecast_demand: e.forecast_demand,
@@ -165,17 +180,17 @@ export function optimizePlan(
         priority: priorityMap.get(e.location_id) ?? "Medium",
         priority_weight: priorityWeightMap.get(e.location_id),
       })),
-      warehouses: scenario.warehouses.map((wh) => ({
+      warehouses: (scenario.warehouses ?? []).map((wh) => ({
         warehouse_id: wh.warehouse_id,
         available_stock: Object.fromEntries(
-          Object.entries(wh.available_stock).map(([prod, qty]) => [
+          Object.entries(wh.available_stock ?? {}).map(([prod, qty]) => [
             prod,
             Math.round(qty * stockFactor * 100) / 100,
           ])
         ),
         dispatch_cost_per_unit: wh.dispatch_cost_per_unit,
       })),
-      vehicles: scenario.vehicles.map((v) => ({
+      vehicles: (scenario.vehicles ?? []).map((v) => ({
         vehicle_id: v.vehicle_id,
         home_warehouse: v.home_warehouse,
         effective_capacity: v.base_capacity,
@@ -183,9 +198,10 @@ export function optimizePlan(
       })),
       routes,
       route_constraints: {
-        max_route_hours: scenario.route_constraints.max_route_hours,
+        max_route_hours: scenario.route_constraints?.max_route_hours ?? 8.0,
         avoid_disrupted_routes_without_winter_gear:
-          scenario.route_constraints.avoid_disrupted_routes_without_winter_gear,
+          scenario.route_constraints
+            ?.avoid_disrupted_routes_without_winter_gear ?? true,
         vehicle_capacity_factor: controls.vehicle_capacity_factor,
         disrupted_routes: disruptedRoutes,
         min_priority_fulfillment_ratio:
@@ -195,15 +211,19 @@ export function optimizePlan(
   });
 }
 
-export function triggerDemoAlert(payload?: {
-  location_id?: string;
-  product_id?: string;
-  risk_level?: RiskLevel;
-  shortage_gap?: number;
-  message?: string;
-}): Promise<AlertTestResponse> {
+export function triggerDemoAlert(
+  payload?: {
+    location_id?: string;
+    product_id?: string;
+    risk_level?: RiskLevel;
+    shortage_gap?: number;
+    message?: string;
+  },
+  signal?: AbortSignal
+): Promise<AlertTestResponse> {
   return fetchJson<AlertTestResponse>("/alerts/test", {
     method: "POST",
+    signal,
     body: JSON.stringify(payload ?? {}),
   });
 }
@@ -213,23 +233,33 @@ export function buildTownRollups(
   estimates: RiskEstimateItem[],
   selectedProduct: string
 ): TownRollup[] {
+  const safeEstimates = estimates ?? [];
   const filtered =
     selectedProduct === "all"
-      ? estimates
-      : estimates.filter((e) => e.product_id === selectedProduct);
+      ? safeEstimates
+      : safeEstimates.filter((e) => e.product_id === selectedProduct);
 
-  const locationOrder = scenario
+  const locationOrder = scenario?.locations?.length
     ? scenario.locations.map((l) => l.location_id)
     : ["Town A", "Town B", "Town C"];
   const priorityMap = new Map<string, PriorityLevel>(
-    scenario?.locations.map((l) => [l.location_id, l.priority]) ?? []
+    (scenario?.locations ?? []).map((l) => [l.location_id, l.priority])
   );
 
   return locationOrder.map((locId) => {
     const rows = filtered.filter((e) => e.location_id === locId);
-    const forecastDemand = rows.reduce((sum, r) => sum + r.forecast_demand, 0);
-    const availableStock = rows.reduce((sum, r) => sum + r.available_stock, 0);
-    const shortageGap = rows.reduce((sum, r) => sum + r.shortage_gap, 0);
+    const forecastDemand = rows.reduce(
+      (sum, r) => sum + (Number.isFinite(r.forecast_demand) ? r.forecast_demand : 0),
+      0
+    );
+    const availableStock = rows.reduce(
+      (sum, r) => sum + (Number.isFinite(r.available_stock) ? r.available_stock : 0),
+      0
+    );
+    const shortageGap = rows.reduce(
+      (sum, r) => sum + (Number.isFinite(r.shortage_gap) ? r.shortage_gap : 0),
+      0
+    );
 
     let highestRisk: RiskLevel = "Low";
     let maxScore = 0;
@@ -243,10 +273,10 @@ export function buildTownRollups(
       if (RISK_RANK[r.risk_level] > RISK_RANK[highestRisk]) {
         highestRisk = r.risk_level;
       }
-      if (r.risk_score > maxScore) {
+      if (Number.isFinite(r.risk_score) && r.risk_score > maxScore) {
         maxScore = r.risk_score;
       }
-      for (const f of r.main_factors) {
+      for (const f of r.main_factors ?? []) {
         if (!f.startsWith("Inventory shortfall") && !f.startsWith("Stock buffer")) {
           factorSet.add(f);
         }
