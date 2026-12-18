@@ -2,9 +2,17 @@
 
 from contextlib import asynccontextmanager
 import json
+import os
 from pathlib import Path
 import re
 from typing import Any, Literal, Optional, Union
+
+# Import OR-Tools solver before numpy/xgboost to avoid Windows Anaconda DLL load-order conflicts.
+try:
+    from backend.winterflow_solver import solve_winterflow
+except ImportError:
+    from winterflow_solver import solve_winterflow
+
 from fastapi import FastAPI, HTTPException
 from fastapi.middleware.cors import CORSMiddleware
 import numpy as np
@@ -34,12 +42,17 @@ class ModelRegistry:
         if not MODEL_PATH.exists() or not META_PATH.exists():
             self.loaded = False
             return
-        with open(META_PATH, "r", encoding="utf-8") as f:
-            self.meta = json.load(f)
-        regressor = xgb.XGBRegressor()
-        regressor.load_model(MODEL_PATH)
-        self.model = regressor
-        self.loaded = True
+        try:
+            with open(META_PATH, "r", encoding="utf-8") as f:
+                self.meta = json.load(f)
+            regressor = xgb.XGBRegressor()
+            regressor.load_model(MODEL_PATH)
+            self.model = regressor
+            self.loaded = True
+        except (OSError, json.JSONDecodeError, ValueError):
+            self.model = None
+            self.meta = {}
+            self.loaded = False
 
 
 registry = ModelRegistry()
@@ -70,11 +83,25 @@ app = FastAPI(
     lifespan=lifespan,
 )
 
+def _build_cors_origins() -> list[str]:
+    """Build CORS origins supporting local dev and configurable FRONTEND_ORIGIN."""
+    env_origin = os.getenv("FRONTEND_ORIGIN", "").strip()
+    if env_origin == "*":
+        return ["*"]
+    origins = ["http://localhost:3000", "http://127.0.0.1:3000"]
+    if env_origin:
+        for origin in env_origin.split(","):
+            cleaned = origin.strip().rstrip("/")
+            if cleaned and cleaned not in origins:
+                origins.append(cleaned)
+    return origins
+
+
 app.add_middleware(
     CORSMiddleware,
-    allow_origins=["*"],
+    allow_origins=_build_cors_origins(),
     allow_credentials=False,
-    allow_methods=["*"],
+    allow_methods=["GET", "POST", "OPTIONS"],
     allow_headers=["*"],
 )
 
@@ -188,7 +215,7 @@ class WarehouseInput(BaseModel):
 class VehicleInput(BaseModel):
     vehicle_id: str
     home_warehouse: str
-    effective_capacity: float = Field(..., gt=0.0)
+    effective_capacity: float = Field(..., ge=0.0)
     winter_equipped: bool = True
 
 
@@ -216,7 +243,7 @@ class AllocationStubItem(BaseModel):
 
 
 class OptimizePlanResponse(BaseModel):
-    solver_status: str = "stub_pending_ortools"
+    solver_status: str = "optimal"
     data_source: str = "synthetic_demo"
     allocations: list[AllocationStubItem]
     unmet_demand: dict[str, float]
@@ -224,6 +251,13 @@ class OptimizePlanResponse(BaseModel):
     total_estimated_cost: float
     vehicles_used: list[str]
     notes: str
+    total_shipped: float = 0.0
+    total_unmet_demand: float = 0.0
+    weighted_unmet_demand: float = 0.0
+    demand_coverage_pct: float = 100.0
+    total_delivery_cost: float = 0.0
+    capacity_violations: int = 0
+    binding_constraints: list[str] = Field(default_factory=list)
 
 
 class AlertTestRequest(BaseModel):
@@ -352,8 +386,14 @@ def list_scenarios() -> dict[str, Any]:
             SCENARIOS_DIR.glob("*.json"),
             key=lambda p: (preferred_order.get(p.stem, 99), p.stem),
         ):
-            with open(path, "r", encoding="utf-8") as f:
-                data = json.load(f)
+            try:
+                with open(path, "r", encoding="utf-8") as f:
+                    data = json.load(f)
+            except (OSError, json.JSONDecodeError) as exc:
+                raise HTTPException(
+                    status_code=500,
+                    detail=f"Failed to read scenario file '{path.name}': {exc}",
+                ) from exc
             scenarios.append(
                 {
                     "scenario_id": data.get("scenario_id", path.stem),
@@ -372,8 +412,14 @@ def get_scenario(scenario_id: str) -> dict[str, Any]:
     scenario_path = SCENARIOS_DIR / f"{scenario_id}.json"
     if not scenario_path.exists():
         raise HTTPException(status_code=404, detail=f"Scenario '{scenario_id}' not found.")
-    with open(scenario_path, "r", encoding="utf-8") as f:
-        return json.load(f)
+    try:
+        with open(scenario_path, "r", encoding="utf-8") as f:
+            return json.load(f)
+    except (OSError, json.JSONDecodeError) as exc:
+        raise HTTPException(
+            status_code=500,
+            detail=f"Failed to parse scenario '{scenario_id}': {exc}",
+        ) from exc
 
 
 @app.post("/risk/estimate", response_model=RiskEstimateResponse)
@@ -508,116 +554,22 @@ def estimate_risk(request: RiskEstimateRequest) -> RiskEstimateResponse:
 
 @app.post("/plan/optimize", response_model=OptimizePlanResponse)
 def optimize_plan(request: OptimizePlanRequest) -> OptimizePlanResponse:
-    """Typed stub for Member B (Goutam) to plug in Google OR-Tools CP-SAT solver."""
-    priority_rank = {"High": 0, "Medium": 1, "Low": 2}
-    remaining_stock = {
-        wh.warehouse_id: dict(wh.available_stock) for wh in request.warehouses
-    }
-    wh_costs = {wh.warehouse_id: wh.dispatch_cost_per_unit for wh in request.warehouses}
-    cap_factor = float(request.route_constraints.vehicle_capacity_factor)
-    disrupted_set = set(request.route_constraints.disrupted_routes)
-
-    # Track remaining usable capacity per vehicle
-    vehicle_pool = [
-        {
-            "vehicle_id": v.vehicle_id,
-            "home_warehouse": v.home_warehouse,
-            "remaining_cap": round(v.effective_capacity * cap_factor, 2),
-            "winter_equipped": v.winter_equipped,
-        }
-        for v in request.vehicles
-    ]
-
-    allocations: list[AllocationStubItem] = []
-    unmet_demand: dict[str, float] = {}
-    vehicles_used: set[str] = set()
-
-    sorted_demands = sorted(
-        request.demand_estimates,
-        key=lambda d: priority_rank.get(d.priority, 1),
-    )
-
-    for dem in sorted_demands:
-        needed = (
-            dem.shortage_gap
-            if dem.shortage_gap is not None
-            else max(0.0, dem.forecast_demand - dem.available_stock)
+    """Solve WinterFlow allocation using Google OR-Tools linear/MIP optimization."""
+    try:
+        result = solve_winterflow(
+            demand_estimates=request.demand_estimates,
+            warehouses=request.warehouses,
+            vehicles=request.vehicles,
+            route_constraints=request.route_constraints,
         )
-        if needed <= 0.0:
-            continue
-
-        for wh in request.warehouses:
-            if needed <= 0.0:
-                break
-            avail = remaining_stock[wh.warehouse_id].get(dem.product_id, 0.0)
-            if avail <= 0.0:
-                continue
-
-            route_key = f"{wh.warehouse_id}->{dem.location_id}"
-            route_is_disrupted = route_key in disrupted_set
-
-            if vehicle_pool:
-                eligible_vehicles = [
-                    vp
-                    for vp in vehicle_pool
-                    if vp["home_warehouse"] == wh.warehouse_id
-                    and vp["remaining_cap"] > 0.0
-                    and (
-                        not route_is_disrupted
-                        or not request.route_constraints.avoid_disrupted_routes_without_winter_gear
-                        or vp["winter_equipped"]
-                    )
-                ]
-                for vp in eligible_vehicles:
-                    if needed <= 0.0 or avail <= 0.0:
-                        break
-                    dispatch = round(min(needed, avail, vp["remaining_cap"]), 2)
-                    if dispatch <= 0.0:
-                        continue
-                    vp["remaining_cap"] = round(vp["remaining_cap"] - dispatch, 2)
-                    avail = round(avail - dispatch, 2)
-                    remaining_stock[wh.warehouse_id][dem.product_id] = avail
-                    needed = round(needed - dispatch, 2)
-                    vehicles_used.add(vp["vehicle_id"])
-                    allocations.append(
-                        AllocationStubItem(
-                            warehouse_id=wh.warehouse_id,
-                            location_id=dem.location_id,
-                            product_id=dem.product_id,
-                            allocated_units=dispatch,
-                            vehicle_id=vp["vehicle_id"],
-                            estimated_cost=round(dispatch * wh_costs.get(wh.warehouse_id, 2.5), 2),
-                        )
-                    )
-            else:
-                dispatch = round(min(needed, avail), 2)
-                remaining_stock[wh.warehouse_id][dem.product_id] = round(avail - dispatch, 2)
-                needed = round(needed - dispatch, 2)
-                allocations.append(
-                    AllocationStubItem(
-                        warehouse_id=wh.warehouse_id,
-                        location_id=dem.location_id,
-                        product_id=dem.product_id,
-                        allocated_units=dispatch,
-                        vehicle_id=None,
-                        estimated_cost=round(dispatch * wh_costs.get(wh.warehouse_id, 2.5), 2),
-                    )
-                )
-
-        if needed > 0.0:
-            key = f"{dem.location_id}:{dem.product_id}"
-            unmet_demand[key] = round(needed, 2)
-
-    return OptimizePlanResponse(
-        solver_status="stub_pending_ortools",
-        data_source="synthetic_demo",
-        allocations=allocations,
-        unmet_demand=unmet_demand,
-        total_allocated_units=round(sum(a.allocated_units for a in allocations), 2),
-        total_estimated_cost=round(sum(a.estimated_cost for a in allocations), 2),
-        vehicles_used=sorted(vehicles_used),
-        notes="Priority-ordered capacity-aware stub response. Replace with OR-Tools CP-SAT solver in Member B integration.",
-    )
+    except ValueError as exc:
+        raise HTTPException(status_code=422, detail=str(exc)) from exc
+    except Exception as exc:
+        raise HTTPException(
+            status_code=500,
+            detail=f"WinterFlow optimization failed: {exc}",
+        ) from exc
+    return OptimizePlanResponse(**result)
 
 
 @app.post("/alerts/test", response_model=AlertTestResponse)

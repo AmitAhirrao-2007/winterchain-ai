@@ -1,6 +1,7 @@
 "use client";
 
 import { useId } from "react";
+import { motion } from "framer-motion";
 import {
   Bar,
   BarChart,
@@ -93,8 +94,8 @@ export function WinterSignalTab({
   if (loading && townRollups.length === 0) {
     return (
       <div className="space-y-4">
-        <div className="h-56 rounded-lg border border-[#F3D1D7] rose-skeleton" />
-        <div className="h-64 rounded-lg border border-[#F3D1D7] rose-skeleton" />
+        <div className="h-56 rounded-sm border border-[#F3D1D7] rose-skeleton" />
+        <div className="h-64 rounded-sm border border-[#F3D1D7] rose-skeleton" />
       </div>
     );
   }
@@ -106,29 +107,30 @@ export function WinterSignalTab({
   }));
 
   return (
-    <div className="space-y-5">
+    <div className="space-y-6">
       {/* Scope Filter Bar */}
-      <div className="flex flex-wrap items-center justify-between gap-3">
+      <div className="flex flex-wrap items-end justify-between gap-4">
         <div>
-          <h3 className="text-[14px] font-semibold tracking-tight text-[#4C0519]">
-            WinterSignal Demand &amp; Stockout Risk
+          <div className="text-[10.5px] font-medium uppercase tracking-[0.14em] text-[#7F5560]">
+            XGBoost Demand Forecast
+          </div>
+          <h3 className="font-editorial text-[22px] leading-tight font-medium tracking-tight text-[#4C0519] mt-1">
+            Regional Stockout Risk Ledger
           </h3>
-          <p className="text-[12px] text-[#7F5560]">
-            XGBoost demand surge forecast (residual uncertainty ±
-            <span className="tabular-nums">{uncertaintyStd.toFixed(1)}</span>{" "}
-            units)
+          <p className="text-[12px] text-[#7F5560] mt-0.5 tabular-nums">
+            Residual uncertainty band: ±{uncertaintyStd.toFixed(1)} units
           </p>
         </div>
 
         <div
           role="group"
           aria-label="Filter risk estimates by product"
-          className="inline-flex flex-wrap items-center gap-1 rounded-md border border-[#F3D1D7] bg-[#FFF7F8] p-1"
+          className="inline-flex flex-wrap items-center gap-0.5 rounded-sm border border-[#F3D1D7] bg-[#FFF7F8] p-0.5"
         >
           <button
             type="button"
             onClick={() => onSelectProduct("all")}
-            className={`px-2.5 py-1 rounded text-[11.5px] font-medium transition-colors cursor-pointer ${
+            className={`px-2.5 py-1 rounded-[2px] text-[11.5px] font-medium transition-colors cursor-pointer ${
               selectedProduct === "all"
                 ? "bg-[#9F1239] text-[#FFFFFF]"
                 : "text-[#7F5560] hover:text-[#4C0519] hover:bg-[#FDECEF]"
@@ -141,7 +143,7 @@ export function WinterSignalTab({
               key={prod}
               type="button"
               onClick={() => onSelectProduct(prod)}
-              className={`px-2.5 py-1 rounded text-[11.5px] font-medium transition-colors cursor-pointer ${
+              className={`px-2.5 py-1 rounded-[2px] text-[11.5px] font-medium transition-colors cursor-pointer ${
                 selectedProduct === prod
                   ? "bg-[#9F1239] text-[#FFFFFF]"
                   : "text-[#7F5560] hover:text-[#4C0519] hover:bg-[#FDECEF]"
@@ -154,19 +156,19 @@ export function WinterSignalTab({
       </div>
 
       {/* Town Risk Table */}
-      <div className="bg-[#FFFFFF] border border-[#F3D1D7] rounded-lg overflow-hidden">
+      <div className="winter-card rounded-sm overflow-hidden">
         <div
           tabIndex={0}
           role="region"
           aria-labelledby={tableCaptionId}
           className="winter-table-region"
         >
-          <table className="w-full text-left border-collapse min-w-[680px]">
+          <table className="w-full text-left border-collapse min-w-[700px]">
             <caption id={tableCaptionId} className="sr-only">
               Town-level demand forecast and stockout risk assessment
             </caption>
             <thead>
-              <tr className="bg-[#FFF7F8] border-b border-[#F3D1D7] text-[11px] font-semibold uppercase tracking-wider text-[#7F5560]">
+              <tr className="bg-[#FFF7F8] border-b border-[#F3D1D7] text-[10.5px] font-medium uppercase tracking-[0.12em] text-[#7F5560]">
                 <th scope="col" className="py-3 px-4">
                   Location
                 </th>
@@ -186,68 +188,71 @@ export function WinterSignalTab({
                   Risk Level
                 </th>
                 <th scope="col" className="py-3 px-4">
-                  Main Factors
+                  Primary Drivers
                 </th>
               </tr>
             </thead>
             <tbody className="divide-y divide-[#F3D1D7] text-[13px]">
-              {townRollups.map((row) => (
-                <tr
+              {townRollups.map((row, rowIdx) => (
+                <motion.tr
                   key={row.location_id}
+                  initial={{ opacity: 0, y: 4 }}
+                  animate={{ opacity: 1, y: 0 }}
+                  transition={{ duration: 0.2, delay: rowIdx * 0.04 }}
                   className="hover:bg-[#FFF7F8]/70 transition-colors"
                 >
                   <th
                     scope="row"
-                    className="py-3.5 px-4 font-semibold text-[#4C0519] whitespace-nowrap"
+                    className="py-4 px-4 font-semibold text-[#4C0519] whitespace-nowrap"
                   >
                     <div>{row.location_id}</div>
-                    <div className="text-[11px] font-normal text-[#7F5560]">
+                    <div className="font-mono text-[10.5px] font-normal uppercase tracking-wider text-[#7F5560] mt-0.5">
                       {row.priority} priority
                     </div>
                   </th>
-                  <td className="py-3.5 px-4 text-right font-semibold text-[#4C0519] tabular-nums whitespace-nowrap">
+                  <td className="py-4 px-4 text-right font-semibold text-[#4C0519] tabular-nums whitespace-nowrap">
                     {row.forecast_demand.toLocaleString(undefined, {
                       maximumFractionDigits: 1,
                     })}
                   </td>
-                  <td className="py-3.5 px-4 text-right text-[#7F5560] tabular-nums whitespace-nowrap">
+                  <td className="py-4 px-4 text-right text-[#7F5560] tabular-nums whitespace-nowrap">
                     {row.available_stock.toLocaleString(undefined, {
                       maximumFractionDigits: 1,
                     })}
                   </td>
                   <td
-                    className={`py-3.5 px-4 text-right font-semibold tabular-nums whitespace-nowrap ${
+                    className={`py-4 px-4 text-right font-semibold tabular-nums whitespace-nowrap ${
                       row.shortage_gap > 0 ? "text-[#E11D48]" : "text-[#7F5560]"
                     }`}
                   >
                     {row.shortage_gap > 0
                       ? `-${row.shortage_gap.toLocaleString(undefined, {
-                          maximumFractionDigits: 1,
-                        })}`
+                        maximumFractionDigits: 1,
+                      })}`
                       : "0"}
                   </td>
-                  <td className="py-3.5 px-4 text-right font-mono text-[12px] text-[#4C0519] tabular-nums whitespace-nowrap">
+                  <td className="py-4 px-4 text-right font-mono text-[12px] text-[#4C0519] tabular-nums whitespace-nowrap">
                     {row.risk_score.toFixed(2)}
                   </td>
-                  <td className="py-3.5 px-4 whitespace-nowrap">
+                  <td className="py-4 px-4 whitespace-nowrap">
                     <span
-                      className={`inline-flex items-center px-2.5 py-0.5 rounded-full text-[11.5px] font-semibold border ${
+                      className={`inline-flex items-center px-2 py-0.5 rounded-sm font-mono text-[10.5px] uppercase tracking-wider font-semibold border ${
                         RISK_BADGE_STYLES[row.risk_level]
                       }`}
                     >
                       {row.risk_level}
                     </span>
                   </td>
-                  <td className="py-3.5 px-4 text-[12px] text-[#7F5560] max-w-[300px]">
+                  <td className="py-4 px-4 text-[12px] text-[#7F5560] max-w-[320px]">
                     <ul className="space-y-0.5">
                       {row.main_factors.map((factor, idx) => (
                         <li key={idx} className="leading-snug">
-                          • {factor}
+                          — {factor}
                         </li>
                       ))}
                     </ul>
                   </td>
-                </tr>
+                </motion.tr>
               ))}
             </tbody>
           </table>
@@ -265,31 +270,31 @@ export function WinterSignalTab({
       />
 
       {/* Charts Grid */}
-      <div className="grid grid-cols-1 xl:grid-cols-5 gap-4">
+      <div className="grid grid-cols-1 xl:grid-cols-5 gap-5">
         {/* Grouped Bar Chart */}
-        <div className="xl:col-span-3 bg-[#FFFFFF] border border-[#F3D1D7] rounded-lg p-5">
-          <div className="flex flex-wrap items-center justify-between gap-2 mb-4">
+        <div className="xl:col-span-3 winter-card winter-card-interactive rounded-sm p-5 hover:-translate-y-0.5">
+          <div className="flex flex-wrap items-end justify-between gap-2 mb-4 pb-3 border-b border-[#F3D1D7]">
             <div>
-              <h4 className="text-[13.5px] font-semibold text-[#4C0519]">
+              <div className="text-[10px] font-medium uppercase tracking-[0.14em] text-[#7F5560]">
+                Comparative Volume
+              </div>
+              <h4 className="font-editorial text-[18px] leading-tight font-medium text-[#4C0519] mt-0.5">
                 Forecast Demand vs. Available Stock
               </h4>
-              <p className="text-[11.5px] text-[#7F5560]">
-                Units per downstream town
-              </p>
             </div>
-            <div className="flex items-center gap-4 text-[11.5px] text-[#7F5560]">
+            <div className="flex items-center gap-4 text-[11px] text-[#7F5560]">
               <span className="inline-flex items-center gap-1.5">
-                <span className="w-2.5 h-2.5 rounded-xs bg-[#9F1239]" />
+                <span className="w-2.5 h-2.5 rounded-[1px] bg-[#9F1239]" />
                 Forecast Demand
               </span>
               <span className="inline-flex items-center gap-1.5">
-                <span className="w-2.5 h-2.5 rounded-xs bg-[#FDA4AF]" />
+                <span className="w-2.5 h-2.5 rounded-[1px] bg-[#FDA4AF]" />
                 Available Stock
               </span>
             </div>
           </div>
 
-          <div className="h-[250px] w-full">
+          <div className="h-[240px] w-full">
             <ResponsiveContainer width="100%" height="100%">
               <BarChart
                 data={chartData}
@@ -320,14 +325,14 @@ export function WinterSignalTab({
                 <Bar
                   dataKey="Forecast Demand"
                   fill="#9F1239"
-                  radius={[4, 4, 0, 0]}
-                  maxBarSize={42}
+                  radius={[2, 2, 0, 0]}
+                  maxBarSize={40}
                 />
                 <Bar
                   dataKey="Available Stock"
                   fill="#FDA4AF"
-                  radius={[4, 4, 0, 0]}
-                  maxBarSize={42}
+                  radius={[2, 2, 0, 0]}
+                  maxBarSize={40}
                 />
               </BarChart>
             </ResponsiveContainer>
@@ -335,14 +340,16 @@ export function WinterSignalTab({
         </div>
 
         {/* Minimalist Demand & Gap Breakdown */}
-        <div className="xl:col-span-2 bg-[#FFFFFF] border border-[#F3D1D7] rounded-lg p-5 flex flex-col justify-between">
+        <div className="xl:col-span-2 winter-card winter-card-interactive rounded-sm p-5 flex flex-col justify-between hover:-translate-y-0.5">
           <div>
-            <h4 className="text-[13.5px] font-semibold text-[#4C0519]">
-              Demand &amp; Shortage Pressure
-            </h4>
-            <p className="text-[11.5px] text-[#7F5560] mb-4">
-              Local stock coverage vs. unbuffered gap
-            </p>
+            <div className="pb-3 mb-4 border-b border-[#F3D1D7]">
+              <div className="text-[10px] font-medium uppercase tracking-[0.14em] text-[#7F5560]">
+                Coverage Pressure
+              </div>
+              <h4 className="font-editorial text-[18px] leading-tight font-medium text-[#4C0519] mt-0.5">
+                Demand &amp; Shortage Split
+              </h4>
+            </div>
 
             <div className="space-y-4">
               {townRollups.map((row) => {
@@ -361,7 +368,7 @@ export function WinterSignalTab({
                       <span className="font-semibold text-[#4C0519]">
                         {row.location_id}
                       </span>
-                      <span className="tabular-nums text-[11.5px] text-[#7F5560]">
+                      <span className="font-mono tabular-nums text-[11px] text-[#7F5560]">
                         {row.shortage_gap > 0 ? (
                           <span className="text-[#E11D48] font-semibold">
                             {shortagePctOfDemand.toFixed(0)}% deficit (
@@ -376,7 +383,7 @@ export function WinterSignalTab({
                     </div>
 
                     <div
-                      className="h-2.5 w-full rounded-full bg-[#FFF7F8] border border-[#F3D1D7] overflow-hidden flex"
+                      className="h-2 w-full rounded-[1px] bg-[#FFF7F8] border border-[#F3D1D7] overflow-hidden flex"
                       aria-label={`${row.location_id}: ${coveredUnits.toFixed(
                         0
                       )} covered, ${row.shortage_gap.toFixed(0)} short`}
@@ -387,11 +394,10 @@ export function WinterSignalTab({
                       />
                       {row.shortage_gap > 0 && (
                         <div
-                          className={`h-full ${
-                            row.risk_level === "High"
-                              ? "bg-[#E11D48]"
-                              : "bg-[#FB7185]"
-                          }`}
+                          className={`h-full ${row.risk_level === "High"
+                            ? "bg-[#E11D48]"
+                            : "bg-[#FB7185]"
+                            }`}
                           style={{
                             width: `${Math.min(100 - coveredPct, gapPct)}%`,
                           }}
@@ -406,11 +412,11 @@ export function WinterSignalTab({
 
           <div className="mt-5 pt-3 border-t border-[#F3D1D7] flex items-center justify-between text-[11px] text-[#7F5560]">
             <span className="inline-flex items-center gap-1.5">
-              <span className="w-2 h-2 rounded-full bg-[#FDA4AF]" />
+              <span className="w-2 h-2 rounded-[1px] bg-[#FDA4AF]" />
               Covered by stock
             </span>
             <span className="inline-flex items-center gap-1.5">
-              <span className="w-2 h-2 rounded-full bg-[#E11D48]" />
+              <span className="w-2 h-2 rounded-[1px] bg-[#E11D48]" />
               Shortage gap
             </span>
           </div>

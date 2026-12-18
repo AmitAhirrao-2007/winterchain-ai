@@ -1,6 +1,18 @@
 import type { Metadata } from "next";
-import { Plus_Jakarta_Sans, JetBrains_Mono } from "next/font/google";
+import {
+  Newsreader,
+  Plus_Jakarta_Sans,
+  JetBrains_Mono,
+} from "next/font/google";
+import { MotionProvider } from "@/components/MotionProvider";
 import "./globals.css";
+
+const newsreader = Newsreader({
+  variable: "--font-editorial",
+  subsets: ["latin"],
+  weight: ["400", "500", "600"],
+  style: ["normal", "italic"],
+});
 
 const plusJakartaSans = Plus_Jakarta_Sans({
   variable: "--font-jakarta",
@@ -11,13 +23,13 @@ const plusJakartaSans = Plus_Jakarta_Sans({
 const jetbrainsMono = JetBrains_Mono({
   variable: "--font-mono",
   subsets: ["latin"],
-  weight: ["400", "500"],
+  weight: ["400", "500", "600"],
 });
 
 export const metadata: Metadata = {
-  title: "WinterChain · Cold-Snap Supply Control",
+  title: "WinterChain · Cold-Snap Operations Dispatch",
   description:
-    "WinterSignal demand shock forecasting and resilient cold-snap allocation console.",
+    "WinterSignal demand shock forecasting and OR-Tools cold-snap allocation console.",
 };
 
 export default function RootLayout({
@@ -28,10 +40,10 @@ export default function RootLayout({
   return (
     <html
       lang="en"
-      className={`${plusJakartaSans.variable} ${jetbrainsMono.variable} h-full antialiased`}
+      className={`${newsreader.variable} ${plusJakartaSans.variable} ${jetbrainsMono.variable} h-full antialiased`}
     >
-      <body className="min-h-full bg-[#FFF7F8] text-[#4C0519] flex flex-col">
-        {children}
+      <body className="min-h-full bg-[#FAF2F4] text-[#4C0519] flex flex-col">
+        <MotionProvider>{children}</MotionProvider>
       </body>
     </html>
   );

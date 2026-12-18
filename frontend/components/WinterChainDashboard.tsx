@@ -1,12 +1,14 @@
 "use client";
 
 import { useCallback, useEffect, useId, useRef, useState } from "react";
+import { AnimatePresence, motion } from "framer-motion";
 import { AlertCircle, RefreshCw } from "lucide-react";
 import {
   buildTownRollups,
   estimateRisk,
   getHealth,
   getScenario,
+  isAbortError,
   optimizePlan,
   triggerDemoAlert,
 } from "@/lib/api";
@@ -42,6 +44,16 @@ const TABS: Array<{ id: TabId; label: string }> = [
 export function WinterChainDashboard() {
   const baseId = useId();
   const tabRefs = useRef<Array<HTMLButtonElement | null>>([]);
+  const evalAbortRef = useRef<AbortController | null>(null);
+  const evalSeqRef = useRef<number>(0);
+
+  const beginRequest = useCallback(() => {
+    evalAbortRef.current?.abort();
+    const controller = new AbortController();
+    evalAbortRef.current = controller;
+    const seq = ++evalSeqRef.current;
+    return { controller, seq };
+  }, []);
 
   const [activeTab, setActiveTab] = useState<TabId>("wintersignal");
   const [health, setHealth] = useState<HealthResponse | null>(null);
@@ -75,17 +87,24 @@ export function WinterChainDashboard() {
 
   const runEvaluation = useCallback(
     async (activeScenario: ScenarioData, activeControls: WhatIfControls) => {
+      const { controller, seq } = beginRequest();
       setIsRunning(true);
       setBackendError(null);
       try {
         const t0 = performance.now();
-        const riskRes = await estimateRisk(activeScenario, activeControls);
+        const riskRes = await estimateRisk(
+          activeScenario,
+          activeControls,
+          controller.signal
+        );
         const planRes = await optimizePlan(
           activeScenario,
           riskRes.estimates,
-          activeControls
+          activeControls,
+          controller.signal
         );
         const elapsedMs = Math.round(performance.now() - t0);
+        if (controller.signal.aborted || seq !== evalSeqRef.current) return;
 
         setRiskData(riskRes);
         setPlanData(planRes);
@@ -99,12 +118,14 @@ export function WinterChainDashboard() {
         );
         setBackendOnline(true);
 
-        const healthRes = await getHealth().catch(() => null);
+        const healthRes = await getHealth(controller.signal).catch(() => null);
+        if (controller.signal.aborted || seq !== evalSeqRef.current) return;
         if (healthRes) {
           setHealth(healthRes);
           setBackendOnline(healthRes.status === "ok");
         }
       } catch (err) {
+        if (isAbortError(err) || seq !== evalSeqRef.current) return;
         setBackendOnline(false);
         setBackendError(
           err instanceof Error
@@ -112,16 +133,18 @@ export function WinterChainDashboard() {
             : "Unable to reach WinterChain FastAPI backend."
         );
       } finally {
-        setIsRunning(false);
+        if (seq === evalSeqRef.current) {
+          setIsRunning(false);
+        }
       }
     },
-    []
+    [beginRequest]
   );
 
-  const loadInitialData = useCallback(async () => {
+  const loadInitialData = useCallback(async (signal?: AbortSignal) => {
     const [healthRes, scenarioRes] = await Promise.all([
-      getHealth(),
-      getScenario("default_cold_snap"),
+      getHealth(signal),
+      getScenario("default_cold_snap", signal),
     ]);
     const initialControls: WhatIfControls = {
       cold_severity: scenarioRes.weather.cold_severity,
@@ -131,11 +154,12 @@ export function WinterChainDashboard() {
       temperature_c: scenarioRes.weather.temperature_c,
     };
     const t0 = performance.now();
-    const riskRes = await estimateRisk(scenarioRes, initialControls);
+    const riskRes = await estimateRisk(scenarioRes, initialControls, signal);
     const planRes = await optimizePlan(
       scenarioRes,
       riskRes.estimates,
-      initialControls
+      initialControls,
+      signal
     );
     const elapsedMs = Math.round(performance.now() - t0);
     return {
@@ -149,13 +173,16 @@ export function WinterChainDashboard() {
   }, []);
 
   const bootstrap = useCallback(async () => {
+    const { controller, seq } = beginRequest();
     setInitialLoading(true);
     setBackendError(null);
     try {
-      const data = await loadInitialData();
+      const data = await loadInitialData(controller.signal);
+      if (controller.signal.aborted || seq !== evalSeqRef.current) return;
       setHealth(data.healthRes);
       setBackendOnline(data.healthRes.status === "ok");
       setScenario(data.scenarioRes);
+      setActivePresetId("default_cold_snap");
       setControls(data.initialControls);
       setDefaultControls(data.initialControls);
       setRiskData(data.riskRes);
@@ -169,6 +196,7 @@ export function WinterChainDashboard() {
         })
       );
     } catch (err) {
+      if (isAbortError(err) || seq !== evalSeqRef.current) return;
       setBackendOnline(false);
       setBackendError(
         err instanceof Error
@@ -176,18 +204,21 @@ export function WinterChainDashboard() {
           : "Unable to connect to FastAPI backend."
       );
     } finally {
-      setInitialLoading(false);
+      if (seq === evalSeqRef.current) {
+        setInitialLoading(false);
+      }
     }
-  }, [loadInitialData]);
+  }, [beginRequest, loadInitialData]);
 
   useEffect(() => {
-    let cancelled = false;
-    loadInitialData()
+    const { controller, seq } = beginRequest();
+    loadInitialData(controller.signal)
       .then((data) => {
-        if (cancelled) return;
+        if (controller.signal.aborted || seq !== evalSeqRef.current) return;
         setHealth(data.healthRes);
         setBackendOnline(data.healthRes.status === "ok");
         setScenario(data.scenarioRes);
+        setActivePresetId("default_cold_snap");
         setControls(data.initialControls);
         setDefaultControls(data.initialControls);
         setRiskData(data.riskRes);
@@ -203,7 +234,7 @@ export function WinterChainDashboard() {
         setBackendError(null);
       })
       .catch((err) => {
-        if (cancelled) return;
+        if (isAbortError(err) || seq !== evalSeqRef.current) return;
         setBackendOnline(false);
         setBackendError(
           err instanceof Error
@@ -212,14 +243,14 @@ export function WinterChainDashboard() {
         );
       })
       .finally(() => {
-        if (!cancelled) {
+        if (seq === evalSeqRef.current) {
           setInitialLoading(false);
         }
       });
     return () => {
-      cancelled = true;
+      controller.abort();
     };
-  }, [loadInitialData]);
+  }, [beginRequest, loadInitialData]);
 
   const handleControlsChange = (next: WhatIfControls) => {
     setControls(next);
@@ -244,12 +275,17 @@ export function WinterChainDashboard() {
   };
 
   const handleSelectPreset = async (presetId: ScenarioPresetId) => {
+    const { controller, seq } = beginRequest();
+    setActivePresetId(presetId);
     setIsSwitchingPreset(true);
+    setIsRunning(true);
     setBackendError(null);
     setApprovedAt(null);
     setAlertFeedback(null);
     try {
-      const nextScenario = await getScenario(presetId);
+      const nextScenario = await getScenario(presetId, controller.signal);
+      if (controller.signal.aborted || seq !== evalSeqRef.current) return;
+
       const nextControls: WhatIfControls = {
         cold_severity: nextScenario.weather.cold_severity,
         fog_density: nextScenario.weather.fog_density,
@@ -257,12 +293,38 @@ export function WinterChainDashboard() {
         route_disruption_active: nextScenario.weather.route_disruption_active,
         temperature_c: nextScenario.weather.temperature_c,
       };
-      setActivePresetId(presetId);
       setScenario(nextScenario);
       setControls(nextControls);
       setDefaultControls(nextControls);
-      await runEvaluation(nextScenario, nextControls);
+
+      const t0 = performance.now();
+      const riskRes = await estimateRisk(
+        nextScenario,
+        nextControls,
+        controller.signal
+      );
+      const planRes = await optimizePlan(
+        nextScenario,
+        riskRes.estimates,
+        nextControls,
+        controller.signal
+      );
+      const elapsedMs = Math.round(performance.now() - t0);
+      if (controller.signal.aborted || seq !== evalSeqRef.current) return;
+
+      setRiskData(riskRes);
+      setPlanData(planRes);
+      setEvaluatedControls(nextControls);
+      setResponseTimeMs(elapsedMs);
+      setLastUpdatedAt(
+        new Date().toLocaleTimeString(undefined, {
+          hour: "numeric",
+          minute: "2-digit",
+        })
+      );
+      setBackendOnline(true);
     } catch (err) {
+      if (isAbortError(err) || seq !== evalSeqRef.current) return;
       setBackendOnline(false);
       setBackendError(
         err instanceof Error
@@ -270,7 +332,10 @@ export function WinterChainDashboard() {
           : `Failed to load scenario preset '${presetId}'.`
       );
     } finally {
-      setIsSwitchingPreset(false);
+      if (seq === evalSeqRef.current) {
+        setIsSwitchingPreset(false);
+        setIsRunning(false);
+      }
     }
   };
 
@@ -368,60 +433,57 @@ export function WinterChainDashboard() {
   };
 
   return (
-    <div className="min-h-screen flex flex-col bg-[#FFF7F8] text-[#4C0519]">
-      {/* Slim Top Header */}
-      <header className="bg-[#FFFFFF] border-b border-[#F3D1D7]">
-        <div className="max-w-[1400px] mx-auto px-4 sm:px-6 h-14 flex items-center justify-between gap-4">
-          <div className="flex items-center gap-3">
-            {/* Crisp geometric brand mark */}
-            <svg
-              width="24"
-              height="24"
-              viewBox="0 0 24 24"
-              fill="none"
-              aria-hidden="true"
-              className="shrink-0"
+    <div className="min-h-screen flex flex-col winter-dot-canvas text-[#4C0519]">
+      {/* Editorial Masthead with 3px Burgundy Top Accent Bar */}
+      <header className="bg-[#FFFFFF] border-t-[3px] border-t-[#4C0519] border-b border-b-[#EDC5CE]">
+        <div className="max-w-[1440px] mx-auto px-5 sm:px-8 h-16 flex items-center justify-between gap-4">
+          <div className="flex items-center gap-3.5 min-w-0">
+            <motion.div
+              whileHover={{ rotate: 60 }}
+              transition={{ type: "spring", stiffness: 170, damping: 18 }}
+              className="shrink-0 cursor-pointer"
             >
-              <rect
-                x="3"
-                y="3"
-                width="18"
-                height="18"
-                rx="4"
-                stroke="#9F1239"
-                strokeWidth="1.75"
+              {/* eslint-disable-next-line @next/next/no-img-element */}
+              <img
+                src="/winterchain-logo.svg"
+                alt="WinterChain Logo"
+                width={36}
+                height={36}
+                className="w-9 h-9 block"
               />
-              <path
-                d="M12 6.5V17.5M6.5 12H17.5M8.2 8.2L15.8 15.8M15.8 8.2L8.2 15.8"
-                stroke="#9F1239"
-                strokeWidth="1.5"
-                strokeLinecap="round"
-              />
-            </svg>
-            <div className="flex items-baseline gap-2.5">
-              <span className="text-[16px] font-bold tracking-tight text-[#4C0519]">
+            </motion.div>
+            <div className="flex items-baseline gap-3 min-w-0">
+              <span className="font-editorial text-[22px] leading-none font-medium tracking-[-0.02em] text-[#4C0519]">
                 WinterChain
               </span>
-              <span className="hidden sm:inline text-[12px] text-[#7F5560]">
-                Cold-Snap Supply &amp; Risk Console
+              <span className="hidden md:inline-block h-3.5 w-px bg-[#F3D1D7] self-center" />
+              <span className="hidden md:inline text-[10px] font-medium uppercase tracking-[0.14em] text-[#7F5560] truncate">
+                Cold-Snap Supply &amp; Risk Dispatch
               </span>
             </div>
           </div>
 
-          <div className="flex items-center gap-2">
+          <div className="flex items-center gap-2 shrink-0">
             {/* Live Backend Status Pill */}
             <span
-              className={`inline-flex items-center gap-1.5 rounded-full border px-2.5 py-1 text-[11.5px] font-medium ${
+              className={`inline-flex items-center gap-1.5 rounded-sm border px-2.5 py-1 text-[11px] font-medium ${
                 backendOnline === false
                   ? "bg-[#FFF1F2] text-[#E11D48] border-[#F3D1D7]"
                   : "bg-[#FDECEF] text-[#9F1239] border-[#F3D1D7]"
               }`}
             >
-              <span
-                className={`w-1.5 h-1.5 rounded-full ${
-                  backendOnline === false ? "bg-[#E11D48]" : "bg-[#9F1239]"
-                }`}
-              />
+              {backendOnline === true ? (
+                <span className="relative flex h-2 w-2" aria-hidden="true">
+                  <span className="animate-ping absolute inline-flex h-full w-full rounded-full bg-emerald-400 opacity-75" />
+                  <span className="relative inline-flex rounded-full h-2 w-2 bg-emerald-500" />
+                </span>
+              ) : (
+                <span
+                  className={`w-1.5 h-1.5 rounded-full ${
+                    backendOnline === false ? "bg-[#E11D48]" : "bg-[#9F1239]"
+                  }`}
+                />
+              )}
               {backendOnline === null
                 ? "Checking API..."
                 : backendOnline
@@ -430,7 +492,7 @@ export function WinterChainDashboard() {
             </span>
 
             {/* Live Latency Pill */}
-            <span className="inline-flex items-center rounded-full border border-[#F3D1D7] bg-[#FFF7F8] px-2.5 py-1 text-[11.5px] font-medium text-[#4C0519] tabular-nums">
+            <span className="inline-flex items-center rounded-sm border border-[#F3D1D7] bg-[#FFF7F8] px-2.5 py-1 font-mono text-[11px] font-medium text-[#4C0519] tabular-nums">
               Latency:{" "}
               {backendOnline === false || responseTimeMs === null
                 ? "—"
@@ -438,7 +500,7 @@ export function WinterChainDashboard() {
             </span>
 
             {/* Quiet Synthetic Demo Pill */}
-            <span className="hidden xs:inline-flex sm:inline-flex items-center rounded-full border border-[#F3D1D7] bg-[#FFF7F8] px-2.5 py-1 text-[11.5px] font-medium text-[#7F5560]">
+            <span className="hidden sm:inline-flex items-center rounded-sm border border-[#F3D1D7] bg-[#FFFFFF] px-2.5 py-1 text-[11px] font-medium text-[#7F5560]">
               Synthetic Demo Data
             </span>
           </div>
@@ -446,14 +508,14 @@ export function WinterChainDashboard() {
       </header>
 
       {/* Main Content Container */}
-      <div className="max-w-[1400px] w-full mx-auto px-4 sm:px-6 py-6 flex-1 space-y-5">
+      <div className="max-w-[1440px] w-full mx-auto px-5 sm:px-8 py-6 flex-1 space-y-6">
         {/* Offline / Error Inline Banner */}
         {(backendOnline === false || backendError) && (
           <div
             role="alert"
-            className="bg-[#FFF1F2] border border-[#F3D1D7] border-l-4 border-l-[#E11D48] rounded-lg px-4 py-3 flex flex-wrap items-center justify-between gap-3"
+            className="bg-[#FFF1F2] border border-[#F3D1D7] border-l-2 border-l-[#E11D48] rounded-sm px-4 py-3 flex flex-wrap items-center justify-between gap-3"
           >
-            <div className="flex items-start gap-2.5 text-[13px] text-[#4C0519]">
+            <div className="flex items-start gap-2.5 text-[12.5px] text-[#4C0519]">
               <AlertCircle className="w-4 h-4 text-[#E11D48] shrink-0 mt-0.5" />
               <div>
                 <span className="font-semibold text-[#9F1239]">
@@ -461,7 +523,7 @@ export function WinterChainDashboard() {
                 </span>
                 <span>
                   Start the FastAPI backend:{" "}
-                  <code className="font-mono text-[12px] bg-[#FFFFFF] border border-[#F3D1D7] px-1.5 py-0.5 rounded text-[#9F1239]">
+                  <code className="font-mono text-[11.5px] bg-[#FFFFFF] border border-[#F3D1D7] px-1.5 py-0.5 rounded-sm text-[#9F1239]">
                     uvicorn backend.main:app --reload
                   </code>
                 </span>
@@ -476,7 +538,7 @@ export function WinterChainDashboard() {
             <button
               type="button"
               onClick={() => void bootstrap()}
-              className="inline-flex items-center gap-1.5 rounded-md bg-[#FFFFFF] hover:bg-[#FDECEF] border border-[#F3D1D7] px-3 py-1.5 text-[12px] font-medium text-[#9F1239] transition-colors cursor-pointer"
+              className="inline-flex items-center gap-1.5 rounded-sm bg-[#FFFFFF] hover:bg-[#FDECEF] border border-[#F3D1D7] px-3 py-1.5 text-[11.5px] font-medium text-[#9F1239] transition-colors cursor-pointer"
             >
               <RefreshCw className="w-3.5 h-3.5" />
               Retry Connection
@@ -484,9 +546,9 @@ export function WinterChainDashboard() {
           </div>
         )}
 
-        {/* 2-Column Workspace */}
-        <div className="flex flex-col lg:flex-row gap-6 items-start">
-          {/* Left Sticky Control Rail */}
+        {/* 2-Column Architectural Workspace */}
+        <div className="flex flex-col lg:flex-row gap-7 items-start">
+          {/* Left Sticky Recessed Control Rail */}
           <ControlRail
             controls={controls}
             activePresetId={activePresetId}
@@ -506,9 +568,9 @@ export function WinterChainDashboard() {
             lastUpdatedAt={lastUpdatedAt}
           />
 
-          {/* Main Operational Column */}
-          <main className="flex-1 min-w-0 w-full space-y-5">
-            {/* Top 4 KPI Summary Cards */}
+          {/* Main Operational Canvas */}
+          <main className="flex-1 min-w-0 w-full space-y-6">
+            {/* Top Broadsheet KPI Strip */}
             <KpiStrip
               riskData={riskData}
               planData={planData}
@@ -516,12 +578,12 @@ export function WinterChainDashboard() {
               loading={initialLoading || isRunning}
             />
 
-            {/* Underline Tabs & Panels */}
-            <section className="bg-[#FFFFFF] border border-[#F3D1D7] rounded-lg">
+            {/* Sharp Underline Tabs & Content */}
+            <section>
               <div
                 role="tablist"
                 aria-label="WinterChain operational views"
-                className="flex items-center gap-6 overflow-x-auto border-b border-[#F3D1D7] px-5"
+                className="flex items-center gap-8 overflow-x-auto border-b border-[#F3D1D7]"
               >
                 {TABS.map((tab, idx) => {
                   const isSelected = activeTab === tab.id;
@@ -539,77 +601,108 @@ export function WinterChainDashboard() {
                       tabIndex={isSelected ? 0 : -1}
                       onClick={() => setActiveTab(tab.id)}
                       onKeyDown={(e) => handleTabKeyDown(e, idx)}
-                      className={`winter-tab shrink-0 py-3.5 text-[13px] font-medium transition-colors cursor-pointer focus-visible:outline-2 focus-visible:outline-offset-[-2px] focus-visible:outline-[#9F1239] ${
+                      className={`winter-tab relative shrink-0 pb-3 pt-1 text-[13px] tracking-tight transition-colors cursor-pointer focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#9F1239] ${
                         isSelected
                           ? "text-[#9F1239] font-semibold"
-                          : "text-[#7F5560] hover:text-[#4C0519]"
+                          : "text-[#7F5560] hover:text-[#4C0519] font-medium"
                       }`}
                     >
                       {tab.label}
+                      {isSelected && (
+                        <motion.span
+                          layoutId="activeTab"
+                          transition={{
+                            type: "spring",
+                            stiffness: 420,
+                            damping: 34,
+                          }}
+                          className="absolute inset-x-0 -bottom-px h-[2px] bg-[#9F1239]"
+                        />
+                      )}
                     </button>
                   );
                 })}
               </div>
 
-              {/* Tab Panels */}
-              <div className="p-5">
-                <div
-                  role="tabpanel"
-                  aria-labelledby={`${baseId}-tab-wintersignal`}
-                  hidden={activeTab !== "wintersignal"}
-                >
-                  <WinterSignalTab
-                    scenario={scenario}
-                    townRollups={townRollups}
-                    planData={planData}
-                    routeDisruptionActive={controls.route_disruption_active}
-                    vehicleCapacityFactor={controls.vehicle_capacity_factor}
-                    products={
-                      scenario?.products ?? [
-                        "thermal_blankets",
-                        "heating_oil",
-                        "winter_rations",
-                        "medicine_kits",
-                      ]
-                    }
-                    selectedProduct={selectedProduct}
-                    onSelectProduct={setSelectedProduct}
-                    uncertaintyStd={riskData?.uncertainty_std ?? 5.8}
-                    loading={initialLoading || isRunning}
-                  />
-                </div>
+              {/* Animated Tab Panels */}
+              <div className="pt-6">
+                <AnimatePresence mode="wait">
+                  {activeTab === "wintersignal" && (
+                    <motion.div
+                      key="wintersignal"
+                      role="tabpanel"
+                      aria-labelledby={`${baseId}-tab-wintersignal`}
+                      initial={{ opacity: 0, y: 8 }}
+                      animate={{ opacity: 1, y: 0 }}
+                      exit={{ opacity: 0, y: -6 }}
+                      transition={{ duration: 0.22, ease: [0.22, 1, 0.36, 1] }}
+                    >
+                      <WinterSignalTab
+                        scenario={scenario}
+                        townRollups={townRollups}
+                        planData={planData}
+                        routeDisruptionActive={controls.route_disruption_active}
+                        vehicleCapacityFactor={controls.vehicle_capacity_factor}
+                        products={
+                          scenario?.products ?? [
+                            "thermal_blankets",
+                            "heating_oil",
+                            "winter_rations",
+                            "medicine_kits",
+                          ]
+                        }
+                        selectedProduct={selectedProduct}
+                        onSelectProduct={setSelectedProduct}
+                        uncertaintyStd={riskData?.uncertainty_std ?? 5.8}
+                        loading={initialLoading || isRunning}
+                      />
+                    </motion.div>
+                  )}
 
-                <div
-                  role="tabpanel"
-                  aria-labelledby={`${baseId}-tab-winterflow`}
-                  hidden={activeTab !== "winterflow"}
-                >
-                  <WinterFlowTab
-                    planData={planData}
-                    scenario={scenario}
-                    townRollups={townRollups}
-                    routeDisruptionActive={controls.route_disruption_active}
-                    vehicleCapacityFactor={controls.vehicle_capacity_factor}
-                    loading={initialLoading || isRunning}
-                  />
-                </div>
+                  {activeTab === "winterflow" && (
+                    <motion.div
+                      key="winterflow"
+                      role="tabpanel"
+                      aria-labelledby={`${baseId}-tab-winterflow`}
+                      initial={{ opacity: 0, y: 8 }}
+                      animate={{ opacity: 1, y: 0 }}
+                      exit={{ opacity: 0, y: -6 }}
+                      transition={{ duration: 0.22, ease: [0.22, 1, 0.36, 1] }}
+                    >
+                      <WinterFlowTab
+                        planData={planData}
+                        scenario={scenario}
+                        townRollups={townRollups}
+                        routeDisruptionActive={controls.route_disruption_active}
+                        vehicleCapacityFactor={controls.vehicle_capacity_factor}
+                        loading={initialLoading || isRunning}
+                      />
+                    </motion.div>
+                  )}
 
-                <div
-                  role="tabpanel"
-                  aria-labelledby={`${baseId}-tab-approval`}
-                  hidden={activeTab !== "approval"}
-                >
-                  <ApprovalAuditTab
-                    scenario={scenario}
-                    controls={controls}
-                    riskData={riskData}
-                    planData={planData}
-                    townRollups={townRollups}
-                    approvedAt={approvedAt}
-                    responseTimeMs={responseTimeMs}
-                    onToggleApprove={handleToggleApprove}
-                  />
-                </div>
+                  {activeTab === "approval" && (
+                    <motion.div
+                      key="approval"
+                      role="tabpanel"
+                      aria-labelledby={`${baseId}-tab-approval`}
+                      initial={{ opacity: 0, y: 8 }}
+                      animate={{ opacity: 1, y: 0 }}
+                      exit={{ opacity: 0, y: -6 }}
+                      transition={{ duration: 0.22, ease: [0.22, 1, 0.36, 1] }}
+                    >
+                      <ApprovalAuditTab
+                        scenario={scenario}
+                        controls={controls}
+                        riskData={riskData}
+                        planData={planData}
+                        townRollups={townRollups}
+                        approvedAt={approvedAt}
+                        responseTimeMs={responseTimeMs}
+                        onToggleApprove={handleToggleApprove}
+                      />
+                    </motion.div>
+                  )}
+                </AnimatePresence>
               </div>
             </section>
           </main>

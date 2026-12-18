@@ -1,6 +1,7 @@
 "use client";
 
-import { useId, useState } from "react";
+import { useId, useState, type CSSProperties } from "react";
+import { motion } from "framer-motion";
 import type {
   OptimizePlanResponse,
   RiskLevel,
@@ -99,9 +100,12 @@ function cubicBezierPoint(
 }
 
 function pillParameterT(whId: string, townId: string): number {
-  if (whId === "WH-North" && townId === "Town C") return 0.28;
-  if (whId === "WH-Central" && townId === "Town A") return 0.28;
-  if (townId === "Town B") return 0.44;
+  if (whId === "WH-North" && townId === "Town A") return 0.5;
+  if (whId === "WH-North" && townId === "Town B") return 0.62;
+  if (whId === "WH-North" && townId === "Town C") return 0.26;
+  if (whId === "WH-Central" && townId === "Town A") return 0.24;
+  if (whId === "WH-Central" && townId === "Town B") return 0.62;
+  if (whId === "WH-Central" && townId === "Town C") return 0.5;
   return 0.5;
 }
 
@@ -116,7 +120,9 @@ export function RiskRouteMap({
 }: RiskRouteMapProps) {
   const patternId = useId().replace(/:/g, "");
   const [hoveredTown, setHoveredTown] = useState<string | null>(null);
+  const [hoveredWarehouse, setHoveredWarehouse] = useState<string | null>(null);
   const [pinnedTown, setPinnedTown] = useState<string | null>(null);
+  const [disruptedTooltip, setDisruptedTooltip] = useState<boolean>(false);
 
   const rollupMap = new Map(townRollups.map((t) => [t.location_id, t]));
   const defaultFocusTown =
@@ -124,29 +130,33 @@ export function RiskRouteMap({
     townRollups[0]?.location_id ??
     "Town A";
   const activeTownId = hoveredTown ?? pinnedTown;
+  const hasSpotlight = hoveredWarehouse !== null || activeTownId !== null;
   const detailTownId = activeTownId ?? defaultFocusTown;
   const detailTown = rollupMap.get(detailTownId);
 
   // Sum allocated units per (warehouse -> location) lane
   const laneShipments = new Map<string, number>();
-  if (planData) {
-    for (const alloc of planData.allocations) {
-      if (selectedProduct !== "all" && alloc.product_id !== selectedProduct) {
-        continue;
-      }
-      const key = `${alloc.warehouse_id}->${alloc.location_id}`;
-      laneShipments.set(key, (laneShipments.get(key) ?? 0) + alloc.allocated_units);
+  for (const alloc of planData?.allocations ?? []) {
+    if (selectedProduct !== "all" && alloc.product_id !== selectedProduct) {
+      continue;
     }
+    const qty = Number.isFinite(alloc.allocated_units) ? alloc.allocated_units : 0;
+    const key = `${alloc.warehouse_id}->${alloc.location_id}`;
+    laneShipments.set(key, (laneShipments.get(key) ?? 0) + qty);
   }
   const maxLaneShipment = Math.max(1, ...Array.from(laneShipments.values()));
 
   // Sum available warehouse stock
   const warehouseStockTotals = new Map<string, number>();
   for (const wh of scenario?.warehouses ?? []) {
+    const stockMap = wh.available_stock ?? {};
     const total =
       selectedProduct === "all"
-        ? Object.values(wh.available_stock).reduce((s, v) => s + v, 0)
-        : wh.available_stock[selectedProduct] ?? 0;
+        ? Object.values(stockMap).reduce(
+            (s, v) => s + (Number.isFinite(v) ? v : 0),
+            0
+          )
+        : stockMap[selectedProduct] ?? 0;
     warehouseStockTotals.set(wh.warehouse_id, total);
   }
 
@@ -160,8 +170,10 @@ export function RiskRouteMap({
       const cp2: [number, number] = [end[0] - dx, end[1]];
       const d = `M ${start[0]} ${start[1]} C ${cp1[0]} ${cp1[1]}, ${cp2[0]} ${cp2[1]}, ${end[0]} ${end[1]}`;
 
-      const locMeta = scenario?.locations.find((l) => l.location_id === town.id);
-      const scenarioRoute = locMeta?.warehouse_routes[wh.id];
+      const locMeta = (scenario?.locations ?? []).find(
+        (l) => l.location_id === town.id
+      );
+      const scenarioRoute = locMeta?.warehouse_routes?.[wh.id];
       const isDisrupted =
         routeDisruptionActive &&
         (scenarioRoute ? scenarioRoute.disrupted : wh.id === "WH-North" && town.id === "Town A");
@@ -189,43 +201,41 @@ export function RiskRouteMap({
   return (
     <section
       aria-label="WinterChain Risk and Route Network Map"
-      className="bg-[#FFFFFF] border border-[#F3D1D7] rounded-lg overflow-hidden"
+      className="winter-card winter-card-interactive rounded-sm overflow-hidden"
     >
       {/* Card Header + Inline Legend */}
-      <div className="px-5 py-3.5 border-b border-[#F3D1D7] flex flex-wrap items-center justify-between gap-3">
+      <div className="px-5 py-3.5 border-b border-[#F3D1D7] flex flex-wrap items-end justify-between gap-3">
         <div>
-          <h4 className="text-[13.5px] font-semibold tracking-tight text-[#4C0519]">
+          <div className="text-[10px] font-medium uppercase tracking-[0.14em] text-[#7F5560]">
+            {compact ? "Corridor Topology" : "Network Risk & Flow"}
+          </div>
+          <h4 className="font-editorial text-[18px] leading-tight font-medium text-[#4C0519] mt-0.5">
             {compact
               ? "WinterFlow Corridor & Allocation Map"
               : "Corridor Risk & Supply Route Map"}
           </h4>
-          <p className="text-[11.5px] text-[#7F5560]">
-            {compact
-              ? "Live warehouse-to-town dispatch lanes and corridor status"
-              : "Hover or click a town node to highlight incoming supply lanes"}
-          </p>
         </div>
 
         <div className="flex flex-wrap items-center gap-3 text-[11px] text-[#7F5560]">
           {vehicleCapacityFactor < 1.0 && (
-            <span className="inline-flex items-center rounded-full border border-[#F3D1D7] bg-[#FFF1F2] px-2.5 py-0.5 font-semibold text-[#9F1239] tabular-nums">
+            <span className="inline-flex items-center rounded-sm border border-[#F3D1D7] bg-[#FFF1F2] px-2 py-0.5 font-mono text-[10.5px] font-semibold text-[#9F1239] tabular-nums">
               Fleet Capacity: {capacityPct}%
             </span>
           )}
           <span className="inline-flex items-center gap-1.5">
-            <span className="w-2.5 h-2.5 rounded-xs bg-[#FFF7F8] border border-[#9F1239]" />
+            <span className="w-2.5 h-2.5 rounded-[1px] bg-[#FFF7F8] border border-[#9F1239]" />
             Warehouse
           </span>
           <span className="inline-flex items-center gap-1.5">
-            <span className="w-2.5 h-2.5 rounded-full bg-[#FDECEF] border border-[#F3D1D7]" />
+            <span className="w-2.5 h-2.5 rounded-[2px] bg-[#FDECEF] border border-[#F3D1D7]" />
             Low
           </span>
           <span className="inline-flex items-center gap-1.5">
-            <span className="w-2.5 h-2.5 rounded-full bg-[#FECDD3] border border-[#FB7185]" />
+            <span className="w-2.5 h-2.5 rounded-[2px] bg-[#FECDD3] border border-[#FB7185]" />
             Medium
           </span>
           <span className="inline-flex items-center gap-1.5">
-            <span className="w-2.5 h-2.5 rounded-full bg-[#E11D48] border border-[#9F1239]" />
+            <span className="w-2.5 h-2.5 rounded-[2px] bg-[#E11D48] border border-[#9F1239]" />
             High
           </span>
           <span className="inline-flex items-center gap-1.5">
@@ -284,8 +294,11 @@ export function RiskRouteMap({
           {/* Curved Route Lanes */}
           <g>
             {routes.map((route) => {
-              const isHighlighted = activeTownId === route.townId;
-              const isDimmed = activeTownId !== null && !isHighlighted;
+              const isHighlighted =
+                hoveredWarehouse !== null
+                  ? hoveredWarehouse === route.whId
+                  : activeTownId === route.townId;
+              const isDimmed = hasSpotlight && !isHighlighted;
               const hasShipment = route.shippedUnits > 0;
 
               let strokeColor = "#F3D1D7";
@@ -297,30 +310,58 @@ export function RiskRouteMap({
                 strokeColor = "#FB7185";
               }
 
-              const strokeWidth = hasShipment
-                ? 2.2 + (route.shippedUnits / maxLaneShipment) * 3.0
+              const baseWidth = hasShipment
+                ? 2.2 + (route.shippedUnits / maxLaneShipment) * 2.8
                 : isHighlighted
-                ? 2.5
+                ? 2.4
                 : route.isDisrupted
                 ? 2.0
                 : 1.5;
+              const strokeWidth = isHighlighted ? baseWidth + 0.8 : baseWidth;
+
+              // Scale dash flow speed with shipped volume (heavier = faster)
+              const volumeRatio = hasShipment
+                ? route.shippedUnits / maxLaneShipment
+                : 0;
+              const flowDuration = Math.max(0.85, 2.4 - volumeRatio * 1.45);
 
               return (
                 <g
                   key={route.key}
                   style={{
-                    opacity: isDimmed ? 0.3 : 1,
-                    transition: "opacity 150ms ease",
+                    opacity: isDimmed ? 0.15 : 1,
+                    transition: "opacity 180ms ease",
                   }}
                 >
+                  {/* Base lane */}
                   <path
                     d={route.d}
                     fill="none"
                     stroke={strokeColor}
+                    strokeOpacity={hasShipment && !route.isDisrupted ? 0.35 : 1}
                     strokeWidth={strokeWidth}
                     strokeDasharray={route.isDisrupted ? "6 4" : undefined}
                     strokeLinecap="round"
                   />
+
+                  {/* Live flowing shipment dashes along active lanes */}
+                  {hasShipment && !route.isDisrupted && (
+                    <path
+                      d={route.d}
+                      fill="none"
+                      stroke={isHighlighted ? "#9F1239" : "#E11D48"}
+                      strokeOpacity={isHighlighted ? 0.95 : 0.72}
+                      strokeWidth={Math.max(2.0, strokeWidth - 0.6)}
+                      strokeDasharray="6 10"
+                      strokeLinecap="round"
+                      className="wc-flow-lane"
+                      style={
+                        {
+                          "--flow-duration": `${flowDuration.toFixed(2)}s`,
+                        } as CSSProperties
+                      }
+                    />
+                  )}
 
                   {/* Shipped units midpoint pill when allocation data is present */}
                   {hasShipment && (
@@ -331,10 +372,10 @@ export function RiskRouteMap({
                     >
                       <rect
                         x="-26"
-                        y="-9"
+                        y="-8.5"
                         width="52"
-                        height="18"
-                        rx="9"
+                        height="17"
+                        rx="2"
                         fill="#FFFFFF"
                         stroke={isHighlighted ? "#9F1239" : "#F3D1D7"}
                         strokeWidth="1"
@@ -346,28 +387,38 @@ export function RiskRouteMap({
                         fill={isHighlighted ? "#9F1239" : "#4C0519"}
                         fontSize="9.5"
                         fontWeight="600"
-                        style={{ fontVariantNumeric: "tabular-nums" }}
+                        style={{
+                          fontFamily: "var(--font-mono), monospace",
+                          fontVariantNumeric: "tabular-nums",
+                        }}
                       >
                         {Math.round(route.shippedUnits)} u
                       </text>
                     </g>
                   )}
 
-                  {/* Primary disrupted lane pill */}
+                  {/* Primary disrupted lane pill with hover scale + reroute tooltip */}
                   {route.isPrimaryDisrupted && (
-                    <g
+                    <motion.g
                       transform={`translate(${route.midX}, ${
                         hasShipment ? route.midY - 11 : route.midY
                       })`}
+                      whileHover={{ scale: 1.06 }}
+                      onMouseEnter={() => setDisruptedTooltip(true)}
+                      onMouseLeave={() => setDisruptedTooltip(false)}
+                      className="cursor-help"
                     >
+                      <title>
+                        Primary corridor blocked · Rerouting via WH-Central
+                      </title>
                       <rect
-                        x="-54"
-                        y="-9.5"
-                        width="108"
-                        height="19"
-                        rx="9.5"
+                        x="-56"
+                        y="-9"
+                        width="112"
+                        height="18"
+                        rx="2"
                         fill="#FFFFFF"
-                        stroke="#F3D1D7"
+                        stroke="#E11D48"
                         strokeWidth="1"
                       />
                       <text
@@ -375,13 +426,36 @@ export function RiskRouteMap({
                         y="3.5"
                         textAnchor="middle"
                         fill="#E11D48"
-                        fontSize="9"
+                        fontSize="8.5"
                         fontWeight="700"
-                        letterSpacing="0.06em"
+                        letterSpacing="0.08em"
+                        style={{ fontFamily: "var(--font-mono), monospace" }}
                       >
                         ROUTE DISRUPTED
                       </text>
-                    </g>
+                      {disruptedTooltip && (
+                        <g transform="translate(0, -22)">
+                          <rect
+                            x="-74"
+                            y="-9"
+                            width="148"
+                            height="18"
+                            rx="2"
+                            fill="#4C0519"
+                          />
+                          <text
+                            x="0"
+                            y="3"
+                            textAnchor="middle"
+                            fill="#FFFFFF"
+                            fontSize="8.5"
+                            fontWeight="500"
+                          >
+                            Blocked · Rerouting via WH-Central
+                          </text>
+                        </g>
+                      )}
+                    </motion.g>
                   )}
                 </g>
               );
@@ -392,17 +466,42 @@ export function RiskRouteMap({
           <g>
             {WAREHOUSE_NODES.map((wh) => {
               const stock = warehouseStockTotals.get(wh.id) ?? 0;
+              const isWhHighlighted = hoveredWarehouse === wh.id;
               return (
-                <g key={wh.id}>
+                <g
+                  key={wh.id}
+                  tabIndex={0}
+                  role="button"
+                  aria-label={`${wh.id} (${wh.label}): ${stock.toFixed(
+                    0
+                  )} units stock`}
+                  onMouseEnter={() => setHoveredWarehouse(wh.id)}
+                  onMouseLeave={() => setHoveredWarehouse(null)}
+                  onFocus={() => setHoveredWarehouse(wh.id)}
+                  onBlur={() => setHoveredWarehouse(null)}
+                  className="cursor-pointer focus:outline-none"
+                >
+                  {isWhHighlighted && (
+                    <rect
+                      x={wh.x - 3}
+                      y={wh.y - 3}
+                      width={wh.w + 6}
+                      height={wh.h + 6}
+                      rx="5"
+                      fill="none"
+                      stroke="#9F1239"
+                      strokeWidth="1.25"
+                    />
+                  )}
                   <rect
                     x={wh.x}
                     y={wh.y}
                     width={wh.w}
                     height={wh.h}
-                    rx="10"
-                    fill="#FFF7F8"
+                    rx="4"
+                    fill={isWhHighlighted ? "#FDECEF" : "#FFF7F8"}
                     stroke="#9F1239"
-                    strokeWidth="1.5"
+                    strokeWidth={isWhHighlighted ? "1.75" : "1.25"}
                   />
                   <text
                     x={wh.x + 14}
@@ -426,8 +525,8 @@ export function RiskRouteMap({
                     y={wh.y + 48}
                     width="96"
                     height="17"
-                    rx="8.5"
-                    fill="#FDECEF"
+                    rx="2"
+                    fill="#FFFFFF"
                     stroke="#F3D1D7"
                     strokeWidth="1"
                   />
@@ -438,7 +537,10 @@ export function RiskRouteMap({
                     fill="#9F1239"
                     fontSize="9.5"
                     fontWeight="600"
-                    style={{ fontVariantNumeric: "tabular-nums" }}
+                    style={{
+                      fontFamily: "var(--font-mono), monospace",
+                      fontVariantNumeric: "tabular-nums",
+                    }}
                   >
                     {stock.toLocaleString(undefined, {
                       maximumFractionDigits: 0,
@@ -486,18 +588,37 @@ export function RiskRouteMap({
                   }}
                   className="cursor-pointer focus:outline-none"
                 >
-                  {/* Subtle concentric static ring for High-risk towns */}
-                  {riskLevel === "High" && (
-                    <rect
-                      x={town.x - 5}
-                      y={town.y - 5}
-                      width={town.w + 10}
-                      height={town.h + 10}
-                      rx="27"
+                  {/* Gentle pulsing warning ring on disrupted Town A + static ring on High-risk towns */}
+                  {routeDisruptionActive && town.id === "Town A" ? (
+                    <motion.rect
+                      x={town.x - 6}
+                      y={town.y - 6}
+                      width={town.w + 12}
+                      height={town.h + 12}
+                      rx="6"
                       fill="none"
-                      stroke="#FECDD3"
-                      strokeWidth="3"
+                      stroke="#E11D48"
+                      strokeWidth="1.75"
+                      animate={{ opacity: [0.22, 0.78, 0.22] }}
+                      transition={{
+                        duration: 2.2,
+                        repeat: Infinity,
+                        ease: "easeInOut",
+                      }}
                     />
+                  ) : (
+                    riskLevel === "High" && (
+                      <rect
+                        x={town.x - 5}
+                        y={town.y - 5}
+                        width={town.w + 10}
+                        height={town.h + 10}
+                        rx="6"
+                        fill="none"
+                        stroke="#FECDD3"
+                        strokeWidth="2"
+                      />
+                    )
                   )}
 
                   {/* Active hover/pin highlight ring */}
@@ -507,7 +628,7 @@ export function RiskRouteMap({
                       y={town.y - 3}
                       width={town.w + 6}
                       height={town.h + 6}
-                      rx="25"
+                      rx="5"
                       fill="none"
                       stroke="#9F1239"
                       strokeWidth="1.5"
@@ -519,10 +640,10 @@ export function RiskRouteMap({
                     y={town.y}
                     width={town.w}
                     height={town.h}
-                    rx="22"
+                    rx="4"
                     fill={palette.fill}
                     stroke={palette.stroke}
-                    strokeWidth="1.5"
+                    strokeWidth="1.25"
                   />
 
                   <text
@@ -618,11 +739,12 @@ export function RiskRouteMap({
               })}{" "}
               u
             </span>
-            {detailTown.main_factors.length > 0 && (
+            {(detailTown.main_factors ?? []).length > 0 && (
               <>
                 <span className="text-[#F3D1D7]">|</span>
                 <span className="text-[#7F5560]">
-                  Main Factors: {detailTown.main_factors.slice(0, 2).join(" · ")}
+                  Main Factors:{" "}
+                  {(detailTown.main_factors ?? []).slice(0, 2).join(" · ")}
                 </span>
               </>
             )}

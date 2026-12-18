@@ -116,6 +116,13 @@ export interface OptimizePlanResponse {
   total_estimated_cost: number;
   vehicles_used: string[];
   notes: string;
+  total_shipped?: number;
+  total_unmet_demand?: number;
+  weighted_unmet_demand?: number;
+  demand_coverage_pct?: number;
+  total_delivery_cost?: number;
+  capacity_violations?: number;
+  binding_constraints?: string[];
 }
 
 export interface AlertTestResponse {

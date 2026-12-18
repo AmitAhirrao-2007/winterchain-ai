@@ -1,7 +1,7 @@
 "use client";
 
 import { useId } from "react";
-import { AlertTriangle, ArrowRight, CheckCircle2, Truck } from "lucide-react";
+import { AlertTriangle, ArrowRight } from "lucide-react";
 import { formatProductName } from "@/lib/api";
 import type { OptimizePlanResponse, ScenarioData, TownRollup } from "@/lib/types";
 import { RiskRouteMap } from "./RiskRouteMap";
@@ -42,17 +42,29 @@ export function WinterFlowTab({
     );
   }
 
-  const unmetEntries = Object.entries(planData.unmet_demand);
-  const totalUnmet = unmetEntries.reduce((sum, [, val]) => sum + val, 0);
+  const unmetEntries = Object.entries(planData.unmet_demand ?? {});
+  const totalUnmet =
+    planData.total_unmet_demand ??
+    unmetEntries.reduce((sum, [, val]) => sum + val, 0);
+  const allocations = planData.allocations ?? [];
+  const vehiclesUsed = planData.vehicles_used ?? [];
 
-  const isStub = planData.solver_status === "stub_pending_ortools";
-  const solverLabel = isStub
-    ? "Preview allocation · OR-Tools integration ready"
-    : planData.solver_status;
+  const solverLabel =
+    planData.solver_status === "optimal"
+      ? "OR-Tools Optimal"
+      : planData.solver_status === "feasible"
+      ? "OR-Tools Feasible"
+      : planData.solver_status === "infeasible"
+      ? "OR-Tools Infeasible"
+      : planData.solver_status === "stub_pending_ortools"
+      ? "Preview allocation · OR-Tools integration ready"
+      : planData.solver_status;
 
   const getRouteStatus = (warehouseId: string, locationId: string) => {
-    const loc = scenario?.locations.find((l) => l.location_id === locationId);
-    const route = loc?.warehouse_routes[warehouseId];
+    const loc = (scenario?.locations ?? []).find(
+      (l) => l.location_id === locationId
+    );
+    const route = loc?.warehouse_routes?.[warehouseId];
     if (!route) return { text: "Standard", disrupted: false };
     if (routeDisruptionActive && route.disrupted) {
       return {
@@ -67,41 +79,46 @@ export function WinterFlowTab({
   };
 
   return (
-    <div className="space-y-5">
+    <div className="space-y-6">
       {/* Header & Solver Badge */}
-      <div className="flex flex-wrap items-center justify-between gap-3">
+      <div className="flex flex-wrap items-end justify-between gap-4">
         <div>
-          <h3 className="text-[14px] font-semibold tracking-tight text-[#4C0519]">
-            WinterFlow Dispatch Allocation Plan
+          <div className="text-[10.5px] font-medium uppercase tracking-[0.14em] text-[#7F5560]">
+            Constrained Allocation Engine
+          </div>
+          <h3 className="font-editorial text-[22px] leading-tight font-medium tracking-tight text-[#4C0519] mt-1">
+            WinterFlow Dispatch Matrix
           </h3>
-          <p className="text-[12px] text-[#7F5560]">{planData.notes}</p>
+          <p className="text-[12px] text-[#7F5560] mt-0.5">{planData.notes}</p>
         </div>
 
-        <span className="inline-flex items-center gap-1.5 rounded-full border border-[#F3D1D7] bg-[#FDECEF] px-3 py-1 text-[11.5px] font-medium text-[#9F1239]">
+        <span className="inline-flex items-center gap-1.5 rounded-sm border border-[#F3D1D7] bg-[#FDECEF] px-2.5 py-1 font-mono text-[11px] font-medium text-[#9F1239]">
           <span className="w-1.5 h-1.5 rounded-full bg-[#9F1239]" />
           {solverLabel}
         </span>
       </div>
 
-      {/* Allocation Summary Strip */}
-      <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
-        <div className="bg-[#FFFFFF] border border-[#F3D1D7] rounded-lg px-4 py-3">
-          <div className="text-[11px] font-medium uppercase tracking-wider text-[#7F5560]">
+      {/* Allocation Broadsheet Strip */}
+      <div className="winter-card rounded-sm grid grid-cols-1 sm:grid-cols-3 divide-y sm:divide-y-0 sm:divide-x divide-[#EDC5CE]">
+        <div className="px-5 py-4">
+          <div className="text-[10px] font-medium uppercase tracking-[0.14em] text-[#7F5560]">
             Total Shipped Qty
           </div>
-          <div className="mt-1 text-[20px] font-bold text-[#4C0519] tabular-nums">
-            {planData.total_allocated_units.toLocaleString(undefined, {
-              maximumFractionDigits: 1,
-            })}{" "}
-            <span className="text-[12px] font-normal text-[#7F5560]">units</span>
+          <div className="mt-1.5 flex items-baseline gap-1.5 tabular-nums">
+            <span className="font-editorial text-[26px] leading-none font-medium text-[#4C0519]">
+              {planData.total_allocated_units.toLocaleString(undefined, {
+                maximumFractionDigits: 1,
+              })}
+            </span>
+            <span className="font-mono text-[11px] text-[#7F5560]">units</span>
           </div>
         </div>
 
-        <div className="bg-[#FFFFFF] border border-[#F3D1D7] rounded-lg px-4 py-3">
-          <div className="text-[11px] font-medium uppercase tracking-wider text-[#7F5560]">
+        <div className="px-5 py-4">
+          <div className="text-[10px] font-medium uppercase tracking-[0.14em] text-[#7F5560]">
             Estimated Dispatch Cost
           </div>
-          <div className="mt-1 text-[20px] font-bold text-[#4C0519] tabular-nums">
+          <div className="mt-1.5 font-editorial text-[26px] leading-none font-medium text-[#4C0519] tabular-nums">
             $
             {planData.total_estimated_cost.toLocaleString(undefined, {
               minimumFractionDigits: 2,
@@ -110,17 +127,16 @@ export function WinterFlowTab({
           </div>
         </div>
 
-        <div className="bg-[#FFFFFF] border border-[#F3D1D7] rounded-lg px-4 py-3">
-          <div className="text-[11px] font-medium uppercase tracking-wider text-[#7F5560]">
+        <div className="px-5 py-4">
+          <div className="text-[10px] font-medium uppercase tracking-[0.14em] text-[#7F5560]">
             Active Fleet Vehicles
           </div>
-          <div className="mt-1 flex flex-wrap items-center gap-1.5">
-            <Truck className="w-4 h-4 text-[#9F1239]" />
-            {planData.vehicles_used.length > 0 ? (
-              planData.vehicles_used.map((v) => (
+          <div className="mt-2 flex flex-wrap items-center gap-1.5">
+            {vehiclesUsed.length > 0 ? (
+              vehiclesUsed.map((v) => (
                 <span
                   key={v}
-                  className="font-mono text-[11.5px] bg-[#FFF7F8] border border-[#F3D1D7] text-[#4C0519] px-2 py-0.5 rounded"
+                  className="font-mono text-[11px] bg-[#FFF7F8] border border-[#F3D1D7] text-[#4C0519] px-2 py-0.5 rounded-sm"
                 >
                   {v}
                 </span>
@@ -136,16 +152,16 @@ export function WinterFlowTab({
       {unmetEntries.length > 0 ? (
         <div
           role="alert"
-          className="bg-[#FFF1F2] border border-[#F3D1D7] border-l-4 border-l-[#E11D48] rounded-lg p-4"
+          className="bg-[#FFF1F2] border border-[#F3D1D7] border-l-2 border-l-[#E11D48] rounded-sm p-4"
         >
           <div className="flex items-start gap-3">
             <AlertTriangle className="w-4 h-4 text-[#E11D48] shrink-0 mt-0.5" />
             <div className="space-y-2 flex-1">
               <div className="flex flex-wrap items-baseline justify-between gap-2">
-                <h4 className="text-[13px] font-semibold text-[#9F1239]">
+                <h4 className="text-[12.5px] font-semibold text-[#9F1239]">
                   Unmet Demand &amp; Capacity Constraint Notice
                 </h4>
-                <span className="text-[12px] font-semibold text-[#E11D48] tabular-nums">
+                <span className="font-mono text-[11.5px] font-semibold text-[#E11D48] tabular-nums">
                   {totalUnmet.toLocaleString(undefined, {
                     maximumFractionDigits: 1,
                   })}{" "}
@@ -155,22 +171,35 @@ export function WinterFlowTab({
               <p className="text-[12px] text-[#4C0519]">
                 Active fleet capacity ({Math.round(vehicleCapacityFactor * 100)}%)
                 {routeDisruptionActive
-                  ? " and disrupted corridor restrictions (winter-equipped vehicles only)"
+                  ? " and disrupted corridor restrictions (WH-North → Town A blocked; winter-equipped vehicles only on disrupted lanes)"
                   : ""}{" "}
                 prevent full shortfall coverage for the following items:
               </p>
+              {planData.binding_constraints &&
+                planData.binding_constraints.length > 0 && (
+                  <div className="flex flex-wrap gap-1.5 text-[11px] text-[#9F1239]">
+                    {planData.binding_constraints.map((c, idx) => (
+                      <span
+                        key={idx}
+                        className="rounded-sm bg-[#FDECEF] border border-[#F3D1D7] px-2 py-0.5 font-mono text-[10.5px]"
+                      >
+                        {c}
+                      </span>
+                    ))}
+                  </div>
+                )}
               <div className="flex flex-wrap gap-2 pt-0.5">
                 {unmetEntries.map(([key, qty]) => {
                   const [loc, prod] = key.split(":");
                   return (
                     <span
                       key={key}
-                      className="inline-flex items-center gap-1.5 rounded bg-[#FFFFFF] border border-[#F3D1D7] px-2.5 py-1 text-[11.5px] text-[#4C0519] tabular-nums"
+                      className="inline-flex items-center gap-1.5 rounded-sm bg-[#FFFFFF] border border-[#F3D1D7] px-2.5 py-1 text-[11.5px] text-[#4C0519] tabular-nums"
                     >
                       <span className="font-semibold">{loc}</span>
                       <span className="text-[#7F5560]">·</span>
                       <span>{formatProductName(prod ?? "")}</span>
-                      <span className="font-semibold text-[#E11D48]">
+                      <span className="font-mono font-semibold text-[#E11D48]">
                         -{qty.toFixed(1)} u
                       </span>
                     </span>
@@ -181,13 +210,10 @@ export function WinterFlowTab({
           </div>
         </div>
       ) : (
-        <div className="bg-[#FFFFFF] border border-[#F3D1D7] border-l-4 border-l-[#9F1239] rounded-lg px-4 py-3 flex items-center gap-2.5 text-[12.5px] text-[#4C0519]">
-          <CheckCircle2 className="w-4 h-4 text-[#9F1239] shrink-0" />
-          <span>
-            All forecast shortfalls are covered within current warehouse stock
-            and fleet capacity ({Math.round(vehicleCapacityFactor * 100)}%
-            usable fleet).
-          </span>
+        <div className="bg-[#FFFFFF] border border-[#F3D1D7] border-l-2 border-l-[#9F1239] rounded-sm px-4 py-3 text-[12px] text-[#4C0519]">
+          All forecast shortfalls are covered within current warehouse stock and
+          fleet capacity ({Math.round(vehicleCapacityFactor * 100)}% usable
+          fleet).
         </div>
       )}
 
@@ -202,7 +228,7 @@ export function WinterFlowTab({
       />
 
       {/* Shipment Matrix Table */}
-      <div className="bg-[#FFFFFF] border border-[#F3D1D7] rounded-lg overflow-hidden">
+      <div className="winter-card rounded-sm overflow-hidden">
         <div
           tabIndex={0}
           role="region"
@@ -214,7 +240,7 @@ export function WinterFlowTab({
               Warehouse to town dispatch allocation matrix
             </caption>
             <thead>
-              <tr className="bg-[#FFF7F8] border-b border-[#F3D1D7] text-[11px] font-semibold uppercase tracking-wider text-[#7F5560]">
+              <tr className="bg-[#FFF7F8] border-b border-[#F3D1D7] text-[10.5px] font-medium uppercase tracking-[0.12em] text-[#7F5560]">
                 <th scope="col" className="py-3 px-4">
                   From Warehouse → To Location
                 </th>
@@ -236,7 +262,7 @@ export function WinterFlowTab({
               </tr>
             </thead>
             <tbody className="divide-y divide-[#F3D1D7] text-[13px]">
-              {planData.allocations.length === 0 ? (
+              {allocations.length === 0 ? (
                 <tr>
                   <td
                     colSpan={6}
@@ -247,7 +273,7 @@ export function WinterFlowTab({
                   </td>
                 </tr>
               ) : (
-                planData.allocations.map((alloc, idx) => {
+                allocations.map((alloc, idx) => {
                   const routeStatus = getRouteStatus(
                     alloc.warehouse_id,
                     alloc.location_id
@@ -259,7 +285,7 @@ export function WinterFlowTab({
                     >
                       <th
                         scope="row"
-                        className="py-3 px-4 font-semibold text-[#4C0519] whitespace-nowrap"
+                        className="py-3.5 px-4 font-semibold text-[#4C0519] whitespace-nowrap"
                       >
                         <span className="inline-flex items-center gap-1.5">
                           <span className="font-mono text-[12px] text-[#9F1239]">
@@ -269,27 +295,27 @@ export function WinterFlowTab({
                           <span>{alloc.location_id}</span>
                         </span>
                       </th>
-                      <td className="py-3 px-4 text-[#4C0519] whitespace-nowrap">
+                      <td className="py-3.5 px-4 text-[#4C0519] whitespace-nowrap">
                         {formatProductName(alloc.product_id)}
                       </td>
-                      <td className="py-3 px-4 font-mono text-[12px] text-[#7F5560] whitespace-nowrap">
+                      <td className="py-3.5 px-4 font-mono text-[12px] text-[#7F5560] whitespace-nowrap">
                         {alloc.vehicle_id ?? "—"}
                       </td>
-                      <td className="py-3 px-4 text-right font-semibold text-[#4C0519] tabular-nums whitespace-nowrap">
+                      <td className="py-3.5 px-4 text-right font-semibold text-[#4C0519] tabular-nums whitespace-nowrap">
                         {alloc.allocated_units.toLocaleString(undefined, {
                           maximumFractionDigits: 1,
                         })}
                       </td>
-                      <td className="py-3 px-4 text-right text-[#7F5560] tabular-nums whitespace-nowrap">
+                      <td className="py-3.5 px-4 text-right text-[#7F5560] tabular-nums whitespace-nowrap">
                         $
                         {alloc.estimated_cost.toLocaleString(undefined, {
                           minimumFractionDigits: 2,
                           maximumFractionDigits: 2,
                         })}
                       </td>
-                      <td className="py-3 px-4 whitespace-nowrap">
+                      <td className="py-3.5 px-4 whitespace-nowrap">
                         <span
-                          className={`inline-flex items-center px-2 py-0.5 rounded-full text-[11px] font-medium border ${
+                          className={`inline-flex items-center px-2 py-0.5 rounded-sm font-mono text-[10.5px] font-medium border ${
                             routeStatus.disrupted
                               ? "bg-[#FECDD3] text-[#881337] border-[#FDA4AF]"
                               : "bg-[#FDECEF] text-[#9F1239] border-[#F3D1D7]"
