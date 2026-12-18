@@ -1,6 +1,6 @@
 "use client";
 
-import { useId } from "react";
+import { useId, useState } from "react";
 import {
   Bar,
   BarChart,
@@ -29,6 +29,9 @@ interface WinterSignalTabProps {
   selectedProduct: string;
   onSelectProduct: (productId: string) => void;
   uncertaintyStd: number;
+  coldSeverity: number;
+  fogDensity: number;
+  temperatureC: number;
   loading: boolean;
 }
 
@@ -86,9 +89,13 @@ export function WinterSignalTab({
   selectedProduct,
   onSelectProduct,
   uncertaintyStd,
+  coldSeverity,
+  fogDensity,
+  temperatureC,
   loading,
 }: WinterSignalTabProps) {
   const tableCaptionId = useId();
+  const [selectedShapTown, setSelectedShapTown] = useState<string>("");
 
   if (loading && townRollups.length === 0) {
     return (
@@ -116,7 +123,11 @@ export function WinterSignalTab({
           <p className="text-[12px] text-[#7F5560]">
             XGBoost demand surge forecast (residual uncertainty ±
             <span className="tabular-nums">{uncertaintyStd.toFixed(1)}</span>{" "}
-            units)
+            units) · Cold{" "}
+            <span className="tabular-nums">{coldSeverity.toFixed(2)}</span> (
+            <span className="tabular-nums">{temperatureC.toFixed(1)}°C</span>) ·
+            Fog <span className="tabular-nums">{fogDensity.toFixed(2)}</span> ·{" "}
+            {routeDisruptionActive ? "Route Disruption Active" : "Corridors Clear"}
           </p>
         </div>
 
@@ -416,6 +427,102 @@ export function WinterSignalTab({
           </div>
         </div>
       </div>
+
+      {/* TreeSHAP Explainability Breakdown */}
+      {(() => {
+        const defaultTown =
+          townRollups.find((t) => t.risk_level === "High")?.location_id ??
+          townRollups[0]?.location_id ??
+          "";
+        const activeTownId =
+          townRollups.some((t) => t.location_id === selectedShapTown)
+            ? selectedShapTown
+            : defaultTown;
+        const activeTown = townRollups.find((t) => t.location_id === activeTownId);
+        const contribs = (activeTown?.feature_contributions ?? []).slice(0, 7);
+        const maxAbs = Math.max(
+          1,
+          ...contribs.map((c) => Math.abs(c.shap_value))
+        );
+
+        if (!activeTown || contribs.length === 0) return null;
+
+        return (
+          <div className="bg-[#FFFFFF] border border-[#F3D1D7] rounded-lg p-5">
+            <div className="flex flex-wrap items-center justify-between gap-3 mb-4">
+              <div>
+                <h4 className="text-[13.5px] font-semibold text-[#4C0519]">
+                  Model Feature Attributions (XGBoost TreeSHAP)
+                </h4>
+                <p className="text-[11.5px] text-[#7F5560]">
+                  Statistical associations with forecast demand for{" "}
+                  <strong className="text-[#4C0519]">{activeTown.location_id}</strong>{" "}
+                  — indicates model sensitivity, not causal proof.
+                </p>
+              </div>
+
+              <div
+                role="group"
+                aria-label="Select town for TreeSHAP breakdown"
+                className="inline-flex items-center gap-1 rounded-md border border-[#F3D1D7] bg-[#FFF7F8] p-1"
+              >
+                {townRollups.map((t) => (
+                  <button
+                    key={t.location_id}
+                    type="button"
+                    onClick={() => setSelectedShapTown(t.location_id)}
+                    className={`px-2.5 py-1 rounded text-[11.5px] font-medium transition-colors cursor-pointer ${
+                      activeTownId === t.location_id
+                        ? "bg-[#9F1239] text-[#FFFFFF]"
+                        : "text-[#7F5560] hover:text-[#4C0519] hover:bg-[#FDECEF]"
+                    }`}
+                  >
+                    {t.location_id}
+                  </button>
+                ))}
+              </div>
+            </div>
+
+            <div className="grid grid-cols-1 md:grid-cols-2 gap-x-6 gap-y-2.5">
+              {contribs.map((c) => {
+                const widthPct = Math.min(
+                  100,
+                  (Math.abs(c.shap_value) / maxAbs) * 100
+                );
+                const isPositive = c.shap_value >= 0;
+                return (
+                  <div key={c.feature} className="space-y-1">
+                    <div className="flex items-baseline justify-between text-[12px] tabular-nums">
+                      <span className="font-medium text-[#4C0519]">
+                        {c.label}{" "}
+                        <span className="text-[11px] font-normal text-[#7F5560]">
+                          ({c.feature_value})
+                        </span>
+                      </span>
+                      <span
+                        className={`font-mono text-[11.5px] font-semibold ${
+                          isPositive ? "text-[#E11D48]" : "text-[#9F1239]"
+                        }`}
+                      >
+                        {isPositive ? "+" : ""}
+                        {c.shap_value.toFixed(1)} u
+                      </span>
+                    </div>
+                    <div className="h-2 w-full rounded-full bg-[#FFF7F8] border border-[#F3D1D7] overflow-hidden">
+                      <div
+                        className={`h-full ${
+                          isPositive ? "bg-[#E11D48]" : "bg-[#FDA4AF]"
+                        }`}
+                        style={{ width: `${widthPct}%` }}
+                      />
+                    </div>
+                  </div>
+                );
+              })}
+            </div>
+          </div>
+        );
+      })()}
     </div>
   );
 }

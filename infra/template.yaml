@@ -1,0 +1,80 @@
+AWSTemplateFormatVersion: "2010-09-09"
+Transform: AWS::Serverless-2016-10-31
+Description: WinterChain Backend API (API Gateway HTTP API + Lambda + S3 + SNS)
+
+Parameters:
+  StageName:
+    Type: String
+    Default: prod
+  FrontendOrigin:
+    Type: String
+    Default: "*"
+
+Globals:
+  Function:
+    Runtime: python3.12
+    Timeout: 30
+    MemorySize: 1024
+
+Resources:
+  ScenarioSnapshotsBucket:
+    Type: AWS::S3::Bucket
+    Properties:
+      BucketEncryption:
+        ServerSideEncryptionConfiguration:
+          - ServerSideEncryptionByDefault:
+              SSEAlgorithm: AES256
+
+  ShortageAlertTopic:
+    Type: AWS::SNS::Topic
+    Properties:
+      DisplayName: WinterChain Shortage Threshold Alerts
+
+  WinterChainHttpApi:
+    Type: AWS::Serverless::HttpApi
+    Properties:
+      StageName: !Ref StageName
+      CorsConfiguration:
+        AllowOrigins:
+          - !Ref FrontendOrigin
+        AllowMethods:
+          - GET
+          - POST
+          - OPTIONS
+        AllowHeaders:
+          - Content-Type
+          - Authorization
+
+  WinterChainApiFunction:
+    Type: AWS::Serverless::Function
+    Properties:
+      CodeUri: ../
+      Handler: backend.lambda_handler.handler
+      Environment:
+        Variables:
+          AWS_S3_BUCKET: !Ref ScenarioSnapshotsBucket
+          AWS_SNS_TOPIC_ARN: !Ref ShortageAlertTopic
+          CORS_ORIGINS: !Ref FrontendOrigin
+      Policies:
+        - S3CrudPolicy:
+            BucketName: !Ref ScenarioSnapshotsBucket
+        - SNSPublishMessagePolicy:
+            TopicName: !GetAtt ShortageAlertTopic.TopicName
+      Events:
+        ApiCatchAll:
+          Type: HttpApi
+          Properties:
+            ApiId: !Ref WinterChainHttpApi
+            Path: /{proxy+}
+            Method: ANY
+
+Outputs:
+  ApiBaseUrl:
+    Description: API Gateway HTTP API endpoint URL
+    Value: !Sub "https://${WinterChainHttpApi}.execute-api.${AWS::Region}.amazonaws.com/${StageName}"
+  ScenarioBucketName:
+    Description: S3 bucket for scenario snapshots
+    Value: !Ref ScenarioSnapshotsBucket
+  AlertTopicArn:
+    Description: SNS topic ARN for shortage threshold alerts
+    Value: !Ref ShortageAlertTopic

@@ -28,32 +28,98 @@
     }
   },
   "split": {
-    "method": "chronological_70_15_15",
+    "method": "chronological_70_15_15_by_timestamp",
     "total_rows": 15000,
     "train_rows": 10500,
-    "val_rows": 2250,
-    "test_rows": 2250
+    "val_rows": 2244,
+    "test_rows": 2256,
+    "train_end_ts": "2026-02-18T06:00:00",
+    "val_start_ts": "2026-02-18T09:00:00",
+    "val_end_ts": "2026-03-13T15:00:00",
+    "test_start_ts": "2026-03-13T18:00:00"
   },
   "best_iteration": 580,
-  "uncertainty_std": 5.8392,
+  "uncertainty_std": 5.8435,
   "val_metrics": {
     "xgboost": {
-      "mae": 4.3756,
-      "rmse": 5.8379,
+      "mae": 4.3801,
+      "rmse": 5.8423,
       "r2": 0.9944
     }
   },
   "test_metrics": {
     "baseline": {
-      "mae": 42.4364,
-      "rmse": 60.0656,
-      "r2": 0.5513
+      "mae": 42.5297,
+      "rmse": 60.1462,
+      "r2": 0.5502
     },
     "xgboost": {
-      "mae": 4.4174,
-      "rmse": 5.9543,
+      "mae": 4.4129,
+      "rmse": 5.9497,
       "r2": 0.9956
     }
+  },
+  "risk_classification_test_metrics": {
+    "labels": [
+      "Low",
+      "Medium",
+      "High"
+    ],
+    "accuracy": 0.9707,
+    "macro_precision": 0.9583,
+    "macro_recall": 0.9613,
+    "macro_f1": 0.9597,
+    "weighted_f1": 0.9709,
+    "per_class": {
+      "Low": {
+        "precision": 0.9855,
+        "recall": 0.9832,
+        "f1": 0.9844,
+        "support": 1313
+      },
+      "Medium": {
+        "precision": 0.9044,
+        "recall": 0.9318,
+        "f1": 0.9179,
+        "support": 396
+      },
+      "High": {
+        "precision": 0.9851,
+        "recall": 0.9689,
+        "f1": 0.977,
+        "support": 547
+      }
+    },
+    "confusion_matrix": [
+      [
+        1291,
+        22,
+        0
+      ],
+      [
+        19,
+        369,
+        8
+      ],
+      [
+        0,
+        17,
+        530
+      ]
+    ]
+  },
+  "treeshap_mean_abs_importance": {
+    "base_demand": 55.1624,
+    "cold_severity": 35.6889,
+    "product_id": 11.6873,
+    "route_disruption_active": 9.0548,
+    "day_of_week": 2.6846,
+    "temperature_c": 2.6525,
+    "lead_time_hours": 1.8498,
+    "available_stock": 1.0853,
+    "fog_density": 0.6502,
+    "is_weekend": 0.5564,
+    "location_id": 0.1561
   },
   "monotonicity_check": {
     "0.0": 240.21,

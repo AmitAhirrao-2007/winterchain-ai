@@ -1,20 +1,27 @@
 "use client";
 
 import { useCallback, useEffect, useId, useRef, useState } from "react";
-import { AlertCircle, RefreshCw } from "lucide-react";
+import { AlertCircle, CheckCircle2, RefreshCw, X } from "lucide-react";
 import {
   buildTownRollups,
   estimateRisk,
+  getAwsStatus,
   getHealth,
   getScenario,
   optimizePlan,
+  saveScenarioSnapshot,
   triggerDemoAlert,
 } from "@/lib/api";
 import type {
+  AlertTestResponse,
+  ApprovalStatus,
+  AwsStatusResponse,
   HealthResponse,
   OptimizePlanResponse,
   RiskEstimateResponse,
   ScenarioData,
+  SimulationBaseline,
+  SnapshotUploadResponse,
   WhatIfControls,
 } from "@/lib/types";
 import { ApprovalAuditTab } from "./ApprovalAuditTab";
@@ -31,20 +38,55 @@ const DEFAULT_CONTROLS: WhatIfControls = {
   vehicle_capacity_factor: 0.7,
   route_disruption_active: true,
   temperature_c: -22.5,
+  warehouse_stock_factor: 1.0,
+  location_demand_factor: 1.0,
+  closed_routes: [],
 };
 
 const TABS: Array<{ id: TabId; label: string }> = [
   { id: "wintersignal", label: "WinterSignal (Risk & Demand)" },
   { id: "winterflow", label: "WinterFlow (Allocation Plan)" },
-  { id: "approval", label: "Approval & Audit" },
+  { id: "approval", label: "Approval & Alerts" },
 ];
+
+function controlsEqual(a: WhatIfControls, b: WhatIfControls): boolean {
+  return (
+    a.cold_severity === b.cold_severity &&
+    a.fog_density === b.fog_density &&
+    a.vehicle_capacity_factor === b.vehicle_capacity_factor &&
+    a.route_disruption_active === b.route_disruption_active &&
+    a.warehouse_stock_factor === b.warehouse_stock_factor &&
+    a.location_demand_factor === b.location_demand_factor &&
+    a.closed_routes.length === b.closed_routes.length &&
+    a.closed_routes.every((r, idx) => r === b.closed_routes[idx])
+  );
+}
+
+function buildBaselineSnapshot(
+  riskRes: RiskEstimateResponse,
+  planRes: OptimizePlanResponse
+): SimulationBaseline {
+  const totalUnmet = Object.values(planRes.unmet_demand).reduce(
+    (s, v) => s + v,
+    0
+  );
+  return {
+    demand_coverage_pct: planRes.demand_coverage_pct ?? 100,
+    total_forecast_demand: riskRes.summary.total_forecast_demand,
+    total_allocated_units: planRes.total_allocated_units,
+    total_unmet_units: totalUnmet,
+    total_estimated_cost: planRes.total_estimated_cost,
+  };
+}
 
 export function WinterChainDashboard() {
   const baseId = useId();
   const tabRefs = useRef<Array<HTMLButtonElement | null>>([]);
+  const toastTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
 
   const [activeTab, setActiveTab] = useState<TabId>("wintersignal");
   const [health, setHealth] = useState<HealthResponse | null>(null);
+  const [awsStatus, setAwsStatus] = useState<AwsStatusResponse | null>(null);
   const [backendOnline, setBackendOnline] = useState<boolean | null>(null);
   const [backendError, setBackendError] = useState<string | null>(null);
 
@@ -58,23 +100,71 @@ export function WinterChainDashboard() {
 
   const [riskData, setRiskData] = useState<RiskEstimateResponse | null>(null);
   const [planData, setPlanData] = useState<OptimizePlanResponse | null>(null);
+  const [baselineRun, setBaselineRun] = useState<SimulationBaseline | null>(
+    null
+  );
   const [selectedProduct, setSelectedProduct] = useState<string>("all");
 
   const [initialLoading, setInitialLoading] = useState<boolean>(true);
   const [isRunning, setIsRunning] = useState<boolean>(false);
   const [isAlertSending, setIsAlertSending] = useState<boolean>(false);
+  const [isSnapshotUploading, setIsSnapshotUploading] =
+    useState<boolean>(false);
   const [alertFeedback, setAlertFeedback] = useState<{
     ok: boolean;
     text: string;
+    mode?: string;
   } | null>(null);
-  const [approvedAt, setApprovedAt] = useState<string | null>(null);
+  const [lastAlertResponse, setLastAlertResponse] =
+    useState<AlertTestResponse | null>(null);
+  const [lastSnapshotResponse, setLastSnapshotResponse] =
+    useState<SnapshotUploadResponse | null>(null);
+
+  const [approvalStatus, setApprovalStatus] =
+    useState<ApprovalStatus>("pending");
+  const [approvalTimestamp, setApprovalTimestamp] = useState<string | null>(
+    null
+  );
+  const [rejectionReason, setRejectionReason] = useState<string>("");
+
   const [responseTimeMs, setResponseTimeMs] = useState<number | null>(null);
   const [lastUpdatedAt, setLastUpdatedAt] = useState<string | null>(null);
   const [evaluatedControls, setEvaluatedControls] =
     useState<WhatIfControls>(DEFAULT_CONTROLS);
 
+  const [toast, setToast] = useState<{
+    ok: boolean;
+    title: string;
+    detail?: string;
+  } | null>(null);
+
+  const showToast = useCallback(
+    (ok: boolean, title: string, detail?: string) => {
+      if (toastTimerRef.current) {
+        clearTimeout(toastTimerRef.current);
+      }
+      setToast({ ok, title, detail });
+      toastTimerRef.current = setTimeout(() => {
+        setToast(null);
+      }, 4500);
+    },
+    []
+  );
+
+  useEffect(() => {
+    return () => {
+      if (toastTimerRef.current) {
+        clearTimeout(toastTimerRef.current);
+      }
+    };
+  }, []);
+
   const runEvaluation = useCallback(
-    async (activeScenario: ScenarioData, activeControls: WhatIfControls) => {
+    async (
+      activeScenario: ScenarioData,
+      activeControls: WhatIfControls,
+      options?: { setAsBaseline?: boolean; announce?: boolean }
+    ) => {
       setIsRunning(true);
       setBackendError(null);
       try {
@@ -89,6 +179,9 @@ export function WinterChainDashboard() {
 
         setRiskData(riskRes);
         setPlanData(planRes);
+        if (options?.setAsBaseline) {
+          setBaselineRun(buildBaselineSnapshot(riskRes, planRes));
+        }
         setEvaluatedControls(activeControls);
         setResponseTimeMs(elapsedMs);
         setLastUpdatedAt(
@@ -99,29 +192,49 @@ export function WinterChainDashboard() {
         );
         setBackendOnline(true);
 
-        const healthRes = await getHealth().catch(() => null);
+        if (options?.announce) {
+          showToast(
+            true,
+            "Simulation recalculated",
+            `${planRes.total_allocated_units.toFixed(
+              0
+            )} units allocated (${(planRes.demand_coverage_pct ?? 100).toFixed(
+              1
+            )}% coverage) in ${elapsedMs} ms`
+          );
+        }
+
+        const [healthRes, awsRes] = await Promise.all([
+          getHealth().catch(() => null),
+          getAwsStatus().catch(() => null),
+        ]);
         if (healthRes) {
           setHealth(healthRes);
           setBackendOnline(healthRes.status === "ok");
         }
+        if (awsRes) {
+          setAwsStatus(awsRes);
+        }
       } catch (err) {
-        setBackendOnline(false);
-        setBackendError(
+        const msg =
           err instanceof Error
             ? err.message
-            : "Unable to reach WinterChain FastAPI backend."
-        );
+            : "Unable to reach WinterChain FastAPI backend.";
+        setBackendOnline(false);
+        setBackendError(msg);
+        showToast(false, "Simulation failed", msg);
       } finally {
         setIsRunning(false);
       }
     },
-    []
+    [showToast]
   );
 
   const loadInitialData = useCallback(async () => {
-    const [healthRes, scenarioRes] = await Promise.all([
+    const [healthRes, scenarioRes, awsRes] = await Promise.all([
       getHealth(),
       getScenario("default_cold_snap"),
+      getAwsStatus().catch(() => null),
     ]);
     const initialControls: WhatIfControls = {
       cold_severity: scenarioRes.weather.cold_severity,
@@ -129,6 +242,9 @@ export function WinterChainDashboard() {
       vehicle_capacity_factor: scenarioRes.weather.vehicle_capacity_factor,
       route_disruption_active: scenarioRes.weather.route_disruption_active,
       temperature_c: scenarioRes.weather.temperature_c,
+      warehouse_stock_factor: 1.0,
+      location_demand_factor: 1.0,
+      closed_routes: [],
     };
     const t0 = performance.now();
     const riskRes = await estimateRisk(scenarioRes, initialControls);
@@ -140,6 +256,7 @@ export function WinterChainDashboard() {
     const elapsedMs = Math.round(performance.now() - t0);
     return {
       healthRes,
+      awsRes,
       scenarioRes,
       initialControls,
       riskRes,
@@ -154,12 +271,14 @@ export function WinterChainDashboard() {
     try {
       const data = await loadInitialData();
       setHealth(data.healthRes);
+      if (data.awsRes) setAwsStatus(data.awsRes);
       setBackendOnline(data.healthRes.status === "ok");
       setScenario(data.scenarioRes);
       setControls(data.initialControls);
       setDefaultControls(data.initialControls);
       setRiskData(data.riskRes);
       setPlanData(data.planRes);
+      setBaselineRun(buildBaselineSnapshot(data.riskRes, data.planRes));
       setEvaluatedControls(data.initialControls);
       setResponseTimeMs(data.elapsedMs);
       setLastUpdatedAt(
@@ -186,12 +305,14 @@ export function WinterChainDashboard() {
       .then((data) => {
         if (cancelled) return;
         setHealth(data.healthRes);
+        if (data.awsRes) setAwsStatus(data.awsRes);
         setBackendOnline(data.healthRes.status === "ok");
         setScenario(data.scenarioRes);
         setControls(data.initialControls);
         setDefaultControls(data.initialControls);
         setRiskData(data.riskRes);
         setPlanData(data.planRes);
+        setBaselineRun(buildBaselineSnapshot(data.riskRes, data.planRes));
         setEvaluatedControls(data.initialControls);
         setResponseTimeMs(data.elapsedMs);
         setLastUpdatedAt(
@@ -221,9 +342,14 @@ export function WinterChainDashboard() {
     };
   }, [loadInitialData]);
 
+  const clearApproval = () => {
+    setApprovalStatus("pending");
+    setApprovalTimestamp(null);
+  };
+
   const handleControlsChange = (next: WhatIfControls) => {
     setControls(next);
-    setApprovedAt(null);
+    clearApproval();
   };
 
   const handleRun = async () => {
@@ -231,23 +357,28 @@ export function WinterChainDashboard() {
       await bootstrap();
       return;
     }
-    setApprovedAt(null);
-    await runEvaluation(scenario, controls);
+    clearApproval();
+    await runEvaluation(scenario, controls, { announce: true });
   };
 
   const handleReset = async () => {
     setControls(defaultControls);
-    setApprovedAt(null);
+    clearApproval();
     if (scenario) {
-      await runEvaluation(scenario, defaultControls);
+      await runEvaluation(scenario, defaultControls, {
+        setAsBaseline: true,
+        announce: true,
+      });
     }
   };
 
   const handleSelectPreset = async (presetId: ScenarioPresetId) => {
     setIsSwitchingPreset(true);
     setBackendError(null);
-    setApprovedAt(null);
+    clearApproval();
     setAlertFeedback(null);
+    setLastAlertResponse(null);
+    setLastSnapshotResponse(null);
     try {
       const nextScenario = await getScenario(presetId);
       const nextControls: WhatIfControls = {
@@ -256,12 +387,18 @@ export function WinterChainDashboard() {
         vehicle_capacity_factor: nextScenario.weather.vehicle_capacity_factor,
         route_disruption_active: nextScenario.weather.route_disruption_active,
         temperature_c: nextScenario.weather.temperature_c,
+        warehouse_stock_factor: 1.0,
+        location_demand_factor: 1.0,
+        closed_routes: [],
       };
       setActivePresetId(presetId);
       setScenario(nextScenario);
       setControls(nextControls);
       setDefaultControls(nextControls);
-      await runEvaluation(nextScenario, nextControls);
+      await runEvaluation(nextScenario, nextControls, {
+        setAsBaseline: true,
+        announce: true,
+      });
     } catch (err) {
       setBackendOnline(false);
       setBackendError(
@@ -278,7 +415,8 @@ export function WinterChainDashboard() {
     setIsAlertSending(true);
     setAlertFeedback(null);
     try {
-      const topTown = townRollups.find((t) => t.risk_level === "High") ?? townRollups[0];
+      const topTown =
+        townRollups.find((t) => t.risk_level === "High") ?? townRollups[0];
       const res = await triggerDemoAlert(
         topTown
           ? {
@@ -289,38 +427,81 @@ export function WinterChainDashboard() {
             }
           : undefined
       );
+      setLastAlertResponse(res);
       setAlertFeedback({
-        ok: true,
-        text: `${res.message} (${res.status})`,
+        ok: res.status !== "error",
+        text: res.message,
+        mode: res.mode,
       });
+      showToast(
+        res.status !== "error",
+        res.mode === "aws_sns" ? "AWS SNS alert published" : "Simulated alert logged",
+        res.message
+      );
     } catch (err) {
+      const msg =
+        err instanceof Error ? err.message : "Alert trigger failed.";
       setAlertFeedback({
         ok: false,
-        text:
-          err instanceof Error
-            ? `Alert failed: ${err.message}`
-            : "Alert trigger failed.",
+        text: `Alert failed: ${msg}`,
       });
+      showToast(false, "Alert trigger failed", msg);
     } finally {
       setIsAlertSending(false);
     }
   };
 
-  const handleToggleApprove = () => {
-    if (approvedAt) {
-      setApprovedAt(null);
-      return;
+  const handleSaveSnapshot = async (payload: Record<string, unknown>) => {
+    if (!scenario) return;
+    setIsSnapshotUploading(true);
+    try {
+      const res = await saveScenarioSnapshot(scenario.scenario_id, payload);
+      setLastSnapshotResponse(res);
+      showToast(
+        res.status !== "error",
+        res.mode === "aws_s3" ? "S3 snapshot uploaded" : "Snapshot check complete",
+        res.message
+      );
+    } catch (err) {
+      const msg =
+        err instanceof Error ? err.message : "Snapshot upload failed.";
+      showToast(false, "Snapshot upload failed", msg);
+    } finally {
+      setIsSnapshotUploading(false);
     }
-    const now = new Date();
-    setApprovedAt(
-      now.toLocaleString(undefined, {
-        year: "numeric",
-        month: "short",
-        day: "2-digit",
-        hour: "2-digit",
-        minute: "2-digit",
-        second: "2-digit",
-      })
+  };
+
+  const formatNow = () =>
+    new Date().toLocaleString(undefined, {
+      year: "numeric",
+      month: "short",
+      day: "2-digit",
+      hour: "2-digit",
+      minute: "2-digit",
+      second: "2-digit",
+    });
+
+  const handleApprovePlan = () => {
+    const ts = formatNow();
+    setApprovalStatus("approved");
+    setApprovalTimestamp(ts);
+    showToast(
+      true,
+      "Dispatch plan approved",
+      `Operator sign-off recorded at ${ts} (no autonomous dispatch).`
+    );
+  };
+
+  const handleRejectPlan = () => {
+    const ts = formatNow();
+    setApprovalStatus("rejected");
+    setApprovalTimestamp(ts);
+    showToast(
+      false,
+      "Dispatch plan rejected",
+      rejectionReason
+        ? `Reason: ${rejectionReason}`
+        : `Plan held for revision at ${ts}.`
     );
   };
 
@@ -330,21 +511,8 @@ export function WinterChainDashboard() {
     selectedProduct
   );
 
-  const canReset =
-    controls.cold_severity !== defaultControls.cold_severity ||
-    controls.fog_density !== defaultControls.fog_density ||
-    controls.vehicle_capacity_factor !==
-      defaultControls.vehicle_capacity_factor ||
-    controls.route_disruption_active !==
-      defaultControls.route_disruption_active;
-
-  const hasPendingChanges =
-    controls.cold_severity !== evaluatedControls.cold_severity ||
-    controls.fog_density !== evaluatedControls.fog_density ||
-    controls.vehicle_capacity_factor !==
-      evaluatedControls.vehicle_capacity_factor ||
-    controls.route_disruption_active !==
-      evaluatedControls.route_disruption_active;
+  const canReset = !controlsEqual(controls, defaultControls);
+  const hasPendingChanges = !controlsEqual(controls, evaluatedControls);
 
   const handleTabKeyDown = (
     e: React.KeyboardEvent<HTMLButtonElement>,
@@ -369,11 +537,47 @@ export function WinterChainDashboard() {
 
   return (
     <div className="min-h-screen flex flex-col bg-[#FFF7F8] text-[#4C0519]">
+      {/* Accessible Toast Notification */}
+      {toast && (
+        <div
+          role="status"
+          aria-live="polite"
+          className={`fixed bottom-4 right-4 z-50 max-w-sm rounded-lg border bg-[#FFFFFF] p-3.5 shadow-md border-l-4 ${
+            toast.ok ? "border-l-[#9F1239]" : "border-l-[#E11D48]"
+          } border-[#F3D1D7]`}
+        >
+          <div className="flex items-start gap-2.5">
+            {toast.ok ? (
+              <CheckCircle2 className="w-4 h-4 text-[#9F1239] shrink-0 mt-0.5" />
+            ) : (
+              <AlertCircle className="w-4 h-4 text-[#E11D48] shrink-0 mt-0.5" />
+            )}
+            <div className="flex-1 min-w-0">
+              <div className="text-[12.5px] font-semibold text-[#4C0519]">
+                {toast.title}
+              </div>
+              {toast.detail && (
+                <div className="text-[11.5px] text-[#7F5560] mt-0.5 break-words">
+                  {toast.detail}
+                </div>
+              )}
+            </div>
+            <button
+              type="button"
+              onClick={() => setToast(null)}
+              aria-label="Dismiss notification"
+              className="text-[#7F5560] hover:text-[#4C0519] cursor-pointer"
+            >
+              <X className="w-3.5 h-3.5" />
+            </button>
+          </div>
+        </div>
+      )}
+
       {/* Slim Top Header */}
       <header className="bg-[#FFFFFF] border-b border-[#F3D1D7]">
         <div className="max-w-[1400px] mx-auto px-4 sm:px-6 h-14 flex items-center justify-between gap-4">
           <div className="flex items-center gap-3">
-            {/* Crisp geometric brand mark */}
             <svg
               width="24"
               height="24"
@@ -409,7 +613,6 @@ export function WinterChainDashboard() {
           </div>
 
           <div className="flex items-center gap-2">
-            {/* Live Backend Status Pill */}
             <span
               className={`inline-flex items-center gap-1.5 rounded-full border px-2.5 py-1 text-[11.5px] font-medium ${
                 backendOnline === false
@@ -429,7 +632,6 @@ export function WinterChainDashboard() {
                 : "API Offline"}
             </span>
 
-            {/* Live Latency Pill */}
             <span className="inline-flex items-center rounded-full border border-[#F3D1D7] bg-[#FFF7F8] px-2.5 py-1 text-[11.5px] font-medium text-[#4C0519] tabular-nums">
               Latency:{" "}
               {backendOnline === false || responseTimeMs === null
@@ -437,8 +639,7 @@ export function WinterChainDashboard() {
                 : `${responseTimeMs} ms`}
             </span>
 
-            {/* Quiet Synthetic Demo Pill */}
-            <span className="hidden xs:inline-flex sm:inline-flex items-center rounded-full border border-[#F3D1D7] bg-[#FFF7F8] px-2.5 py-1 text-[11.5px] font-medium text-[#7F5560]">
+            <span className="hidden sm:inline-flex items-center rounded-full border border-[#F3D1D7] bg-[#FFF7F8] px-2.5 py-1 text-[11.5px] font-medium text-[#7F5560]">
               Synthetic Demo Data
             </span>
           </div>
@@ -447,7 +648,6 @@ export function WinterChainDashboard() {
 
       {/* Main Content Container */}
       <div className="max-w-[1400px] w-full mx-auto px-4 sm:px-6 py-6 flex-1 space-y-5">
-        {/* Offline / Error Inline Banner */}
         {(backendOnline === false || backendError) && (
           <div
             role="alert"
@@ -460,9 +660,13 @@ export function WinterChainDashboard() {
                   Backend connection unavailable.{" "}
                 </span>
                 <span>
-                  Start the FastAPI backend:{" "}
+                  Start FastAPI in{" "}
                   <code className="font-mono text-[12px] bg-[#FFFFFF] border border-[#F3D1D7] px-1.5 py-0.5 rounded text-[#9F1239]">
-                    uvicorn backend.main:app --reload
+                    backend/
+                  </code>
+                  :{" "}
+                  <code className="font-mono text-[12px] bg-[#FFFFFF] border border-[#F3D1D7] px-1.5 py-0.5 rounded text-[#9F1239]">
+                    uvicorn main:app --host 127.0.0.1 --port 8000 --reload
                   </code>
                 </span>
                 {backendError && (
@@ -486,8 +690,8 @@ export function WinterChainDashboard() {
 
         {/* 2-Column Workspace */}
         <div className="flex flex-col lg:flex-row gap-6 items-start">
-          {/* Left Sticky Control Rail */}
           <ControlRail
+            scenario={scenario}
             controls={controls}
             activePresetId={activePresetId}
             isModifiedPreset={canReset}
@@ -506,17 +710,16 @@ export function WinterChainDashboard() {
             lastUpdatedAt={lastUpdatedAt}
           />
 
-          {/* Main Operational Column */}
           <main className="flex-1 min-w-0 w-full space-y-5">
-            {/* Top 4 KPI Summary Cards */}
             <KpiStrip
+              scenario={scenario}
+              controls={controls}
               riskData={riskData}
               planData={planData}
               townRollups={townRollups}
               loading={initialLoading || isRunning}
             />
 
-            {/* Underline Tabs & Panels */}
             <section className="bg-[#FFFFFF] border border-[#F3D1D7] rounded-lg">
               <div
                 role="tablist"
@@ -551,7 +754,6 @@ export function WinterChainDashboard() {
                 })}
               </div>
 
-              {/* Tab Panels */}
               <div className="p-5">
                 <div
                   role="tabpanel"
@@ -575,6 +777,9 @@ export function WinterChainDashboard() {
                     selectedProduct={selectedProduct}
                     onSelectProduct={setSelectedProduct}
                     uncertaintyStd={riskData?.uncertainty_std ?? 5.8}
+                    coldSeverity={controls.cold_severity}
+                    fogDensity={controls.fog_density}
+                    temperatureC={controls.temperature_c}
                     loading={initialLoading || isRunning}
                   />
                 </div>
@@ -588,6 +793,7 @@ export function WinterChainDashboard() {
                     planData={planData}
                     scenario={scenario}
                     townRollups={townRollups}
+                    baselineRun={baselineRun}
                     routeDisruptionActive={controls.route_disruption_active}
                     vehicleCapacityFactor={controls.vehicle_capacity_factor}
                     loading={initialLoading || isRunning}
@@ -605,9 +811,21 @@ export function WinterChainDashboard() {
                     riskData={riskData}
                     planData={planData}
                     townRollups={townRollups}
-                    approvedAt={approvedAt}
+                    approvalStatus={approvalStatus}
+                    approvalTimestamp={approvalTimestamp}
+                    rejectionReason={rejectionReason}
+                    onRejectionReasonChange={setRejectionReason}
+                    onApprovePlan={handleApprovePlan}
+                    onRejectPlan={handleRejectPlan}
+                    onResetApproval={clearApproval}
                     responseTimeMs={responseTimeMs}
-                    onToggleApprove={handleToggleApprove}
+                    awsStatus={awsStatus}
+                    lastAlertResponse={lastAlertResponse}
+                    isAlertSending={isAlertSending}
+                    onTriggerAlert={() => void handleTriggerAlert()}
+                    lastSnapshotResponse={lastSnapshotResponse}
+                    isSnapshotUploading={isSnapshotUploading}
+                    onSaveSnapshot={(payload) => void handleSaveSnapshot(payload)}
                   />
                 </div>
               </div>

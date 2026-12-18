@@ -1,11 +1,25 @@
 "use client";
 
 import { useState } from "react";
-import { Check, ChevronDown, ChevronRight, ShieldCheck } from "lucide-react";
+import {
+  AlertTriangle,
+  Bell,
+  Check,
+  ChevronDown,
+  ChevronRight,
+  CloudUpload,
+  ShieldCheck,
+  X,
+} from "lucide-react";
+import { formatProductName } from "@/lib/api";
 import type {
+  AlertTestResponse,
+  ApprovalStatus,
+  AwsStatusResponse,
   OptimizePlanResponse,
   RiskEstimateResponse,
   ScenarioData,
+  SnapshotUploadResponse,
   TownRollup,
   WhatIfControls,
 } from "@/lib/types";
@@ -16,15 +30,27 @@ interface ApprovalAuditTabProps {
   riskData: RiskEstimateResponse | null;
   planData: OptimizePlanResponse | null;
   townRollups: TownRollup[];
-  approvedAt: string | null;
+  approvalStatus: ApprovalStatus;
+  approvalTimestamp: string | null;
+  rejectionReason: string;
+  onRejectionReasonChange: (reason: string) => void;
+  onApprovePlan: () => void;
+  onRejectPlan: () => void;
+  onResetApproval: () => void;
   responseTimeMs: number | null;
-  onToggleApprove: () => void;
+  awsStatus: AwsStatusResponse | null;
+  lastAlertResponse: AlertTestResponse | null;
+  isAlertSending: boolean;
+  onTriggerAlert: () => void;
+  lastSnapshotResponse: SnapshotUploadResponse | null;
+  isSnapshotUploading: boolean;
+  onSaveSnapshot: (payload: Record<string, unknown>) => void;
 }
 
 function countCapacityViolations(
   scenario: ScenarioData | null,
   planData: OptimizePlanResponse | null,
-  vehicleCapacityFactor: number
+  controls: WhatIfControls
 ): number {
   if (!scenario || !planData) return 0;
   let violations = 0;
@@ -44,14 +70,15 @@ function countCapacityViolations(
 
   for (const v of scenario.vehicles) {
     const load = vehicleLoads.get(v.vehicle_id) ?? 0;
-    const limit = v.base_capacity * vehicleCapacityFactor;
+    const limit = v.base_capacity * controls.vehicle_capacity_factor;
     if (load > limit + 0.05) violations += 1;
   }
 
   for (const wh of scenario.warehouses) {
     for (const [prod, stock] of Object.entries(wh.available_stock)) {
       const load = whProdLoads.get(`${wh.warehouse_id}:${prod}`) ?? 0;
-      if (load > stock + 0.05) violations += 1;
+      const limit = stock * controls.warehouse_stock_factor;
+      if (load > limit + 0.05) violations += 1;
     }
   }
 
@@ -64,15 +91,31 @@ export function ApprovalAuditTab({
   riskData,
   planData,
   townRollups,
-  approvedAt,
+  approvalStatus,
+  approvalTimestamp,
+  rejectionReason,
+  onRejectionReasonChange,
+  onApprovePlan,
+  onRejectPlan,
+  onResetApproval,
   responseTimeMs,
-  onToggleApprove,
+  awsStatus,
+  lastAlertResponse,
+  isAlertSending,
+  onTriggerAlert,
+  lastSnapshotResponse,
+  isSnapshotUploading,
+  onSaveSnapshot,
 }: ApprovalAuditTabProps) {
   const [snapshotOpen, setSnapshotOpen] = useState(false);
 
   const highRiskTowns = townRollups
     .filter((t) => t.risk_level === "High")
     .map((t) => t.location_id);
+
+  const thresholdBreaches = (riskData?.estimates ?? []).filter(
+    (e) => e.risk_level === "High" || e.risk_level === "Medium"
+  );
 
   const unmetTotal = planData
     ? Object.values(planData.unmet_demand).reduce((s, v) => s + v, 0)
@@ -81,27 +124,39 @@ export function ApprovalAuditTab({
   const capacityViolations = countCapacityViolations(
     scenario,
     planData,
-    controls.vehicle_capacity_factor
+    controls
   );
 
-  const activePayloadSnapshot = {
+  const activePayloadSnapshot: Record<string, unknown> = {
     scenario_id: scenario?.scenario_id ?? "default_cold_snap",
     data_source: scenario?.data_source ?? "synthetic_demo",
     active_controls: controls,
-    warehouses: scenario?.warehouses ?? [],
-    locations: scenario?.locations ?? [],
-    vehicles: scenario?.vehicles ?? [],
-    route_constraints: scenario?.route_constraints ?? {},
+    risk_summary: riskData?.summary ?? null,
+    optimization_summary: planData
+      ? {
+          solver_status: planData.solver_status,
+          solver_engine: planData.solver_engine,
+          proven_optimal: planData.proven_optimal,
+          total_allocated_units: planData.total_allocated_units,
+          total_estimated_cost: planData.total_estimated_cost,
+          unmet_demand: planData.unmet_demand,
+        }
+      : null,
+    approval_decision: {
+      status: approvalStatus,
+      timestamp: approvalTimestamp,
+      rejection_reason: approvalStatus === "rejected" ? rejectionReason : null,
+    },
   };
 
   return (
     <div className="space-y-5">
       <div>
         <h3 className="text-[14px] font-semibold tracking-tight text-[#4C0519]">
-          Human-in-the-Loop Approval &amp; Audit
+          Human-in-the-Loop Approval Center &amp; Threshold Alerts
         </h3>
         <p className="text-[12px] text-[#7F5560]">
-          Operator sign-off and transparent scenario audit trail
+          Explicit operator review, shortage breach monitoring, and AWS SNS / S3 integration status
         </p>
       </div>
 
@@ -112,28 +167,76 @@ export function ApprovalAuditTab({
             <div className="inline-flex items-center gap-2 text-[13px] font-semibold text-[#4C0519]">
               <ShieldCheck className="w-4 h-4 text-[#9F1239]" />
               Dispatch Sign-Off Review
+              {planData && (
+                <span className="font-mono text-[11px] font-medium px-2 py-0.5 rounded bg-[#FFF7F8] border border-[#F3D1D7] text-[#9F1239]">
+                  {planData.solver_status}
+                </span>
+              )}
             </div>
             <p className="text-[12.5px] font-medium text-[#9F1239]">
-              WinterChain recommends; a human operator approves every dispatch.
+              Decision support only: WinterChain never triggers autonomous dispatch.
             </p>
           </div>
 
-          <button
-            type="button"
-            onClick={onToggleApprove}
-            disabled={!planData}
-            aria-pressed={Boolean(approvedAt)}
-            className={`inline-flex items-center gap-2 rounded-md px-4 py-2 text-[13px] font-semibold transition-colors cursor-pointer disabled:opacity-50 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#9F1239] ${
-              approvedAt
-                ? "bg-[#FDECEF] text-[#9F1239] border border-[#9F1239]"
-                : "bg-[#9F1239] hover:bg-[#881337] text-[#FFFFFF]"
-            }`}
+          <div className="flex flex-wrap items-center gap-2">
+            <button
+              type="button"
+              onClick={onApprovePlan}
+              disabled={!planData}
+              aria-pressed={approvalStatus === "approved"}
+              className={`inline-flex items-center gap-1.5 rounded-md px-3.5 py-2 text-[12.5px] font-semibold transition-colors cursor-pointer disabled:opacity-50 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#9F1239] ${
+                approvalStatus === "approved"
+                  ? "bg-[#9F1239] text-[#FFFFFF] border border-[#9F1239]"
+                  : "bg-[#9F1239] hover:bg-[#881337] text-[#FFFFFF]"
+              }`}
+            >
+              <Check className="w-4 h-4" />
+              {approvalStatus === "approved" ? "Plan Approved" : "Approve Plan"}
+            </button>
+
+            <button
+              type="button"
+              onClick={onRejectPlan}
+              disabled={!planData}
+              aria-pressed={approvalStatus === "rejected"}
+              className={`inline-flex items-center gap-1.5 rounded-md px-3.5 py-2 text-[12.5px] font-semibold border transition-colors cursor-pointer disabled:opacity-50 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#9F1239] ${
+                approvalStatus === "rejected"
+                  ? "bg-[#E11D48] text-[#FFFFFF] border-[#E11D48]"
+                  : "bg-[#FFFFFF] hover:bg-[#FFF1F2] text-[#E11D48] border-[#FDA4AF]"
+              }`}
+            >
+              <X className="w-4 h-4" />
+              {approvalStatus === "rejected" ? "Plan Rejected" : "Reject Plan"}
+            </button>
+
+            {approvalStatus !== "pending" && (
+              <button
+                type="button"
+                onClick={onResetApproval}
+                className="inline-flex items-center rounded-md px-2.5 py-2 text-[12px] font-medium text-[#7F5560] hover:text-[#4C0519] border border-[#F3D1D7] bg-[#FFF7F8] hover:bg-[#FDECEF] cursor-pointer"
+              >
+                Clear
+              </button>
+            )}
+          </div>
+        </div>
+
+        {/* Optional operator note for rejection / audit */}
+        <div className="flex flex-col sm:flex-row sm:items-center gap-2">
+          <label
+            htmlFor="operator-audit-note"
+            className="text-[11.5px] font-medium text-[#7F5560] shrink-0"
           >
-            <Check className="w-4 h-4" />
-            {approvedAt
-              ? "Approved · Revoke Sign-Off"
-              : "Approve Recommended Dispatch"}
-          </button>
+            Operator Review Note:
+          </label>
+          <input
+            id="operator-audit-note"
+            type="text"
+            value={rejectionReason}
+            onChange={(e) => onRejectionReasonChange(e.target.value)}
+            placeholder="Optional note or rejection reason (e.g., await winterized truck TRK-05)"
+            className="flex-1 rounded-md border border-[#F3D1D7] bg-[#FFF7F8] px-3 py-1.5 text-[12px] text-[#4C0519] placeholder:text-[#7F5560]/60 focus:outline-2 focus:outline-[#9F1239]"
+          />
         </div>
 
         {/* Summary Grid */}
@@ -153,7 +256,7 @@ export function ApprovalAuditTab({
 
           <div>
             <dt className="text-[11px] uppercase tracking-wider text-[#7F5560]">
-              Planned Allocation
+              Proposed Allocation
             </dt>
             <dd className="mt-1 text-[16px] font-semibold text-[#4C0519]">
               {(planData?.total_allocated_units ?? 0).toLocaleString(undefined, {
@@ -216,20 +319,148 @@ export function ApprovalAuditTab({
           role="status"
           aria-live="polite"
           className={`rounded-md border px-3.5 py-2.5 text-[12px] flex flex-wrap items-center justify-between gap-2 ${
-            approvedAt
-              ? "bg-[#FDECEF] border-[#F3D1D7] text-[#4C0519]"
+            approvalStatus === "approved"
+              ? "bg-[#FDECEF] border-[#9F1239] text-[#4C0519]"
+              : approvalStatus === "rejected"
+              ? "bg-[#FFF1F2] border-[#E11D48] text-[#9F1239]"
               : "bg-[#FFF7F8] border-[#F3D1D7] text-[#7F5560]"
           }`}
         >
           <span>
-            {approvedAt
-              ? "Dispatch plan approved for operational execution."
-              : "Pending operator review. Parameter adjustments automatically clear prior approval."}
+            {approvalStatus === "approved"
+              ? "Plan approved by operator for dispatch preparation (manual release required)."
+              : approvalStatus === "rejected"
+              ? `Plan rejected by operator${
+                  rejectionReason ? `: ${rejectionReason}` : "."
+                }`
+              : "Pending operator review. Parameter adjustments automatically reset approval status."}
           </span>
           <span className="font-mono text-[11.5px] tabular-nums text-[#9F1239]">
-            {approvedAt ? `Approved at ${approvedAt}` : "Status: Unapproved"}
+            {approvalStatus === "approved" && approvalTimestamp
+              ? `Approved at ${approvalTimestamp}`
+              : approvalStatus === "rejected" && approvalTimestamp
+              ? `Rejected at ${approvalTimestamp}`
+              : "Status: Pending"}
           </span>
         </div>
+      </div>
+
+      {/* Threshold Breaches & AWS SNS / S3 Alerts Section */}
+      <div className="bg-[#FFFFFF] border border-[#F3D1D7] rounded-lg p-5 space-y-4">
+        <div className="flex flex-wrap items-start justify-between gap-3 pb-3 border-b border-[#F3D1D7]">
+          <div>
+            <div className="inline-flex items-center gap-2 text-[13.5px] font-semibold text-[#4C0519]">
+              <AlertTriangle className="w-4 h-4 text-[#E11D48]" />
+              Shortage Threshold Breaches &amp; AWS SNS Alerts
+            </div>
+            <p className="text-[11.5px] text-[#7F5560] mt-0.5">
+              AWS SNS:{" "}
+              <strong className="text-[#4C0519]">
+                {awsStatus?.sns_ready
+                  ? "Configured (Live SNS)"
+                  : "Local Simulation Mode (credentials/topic not set)"}
+              </strong>{" "}
+              · AWS S3:{" "}
+              <strong className="text-[#4C0519]">
+                {awsStatus?.s3_ready ? "Ready" : "Local Snapshot Only"}
+              </strong>
+            </p>
+          </div>
+
+          <div className="flex flex-wrap items-center gap-2">
+            <button
+              type="button"
+              onClick={onTriggerAlert}
+              disabled={isAlertSending}
+              className="inline-flex items-center gap-1.5 rounded-md bg-[#9F1239] hover:bg-[#881337] disabled:opacity-55 text-[#FFFFFF] text-[12px] font-semibold px-3 py-1.5 cursor-pointer"
+            >
+              <Bell className="w-3.5 h-3.5" />
+              {isAlertSending ? "Sending..." : "Test Threshold Alert"}
+            </button>
+
+            <button
+              type="button"
+              onClick={() => onSaveSnapshot(activePayloadSnapshot)}
+              disabled={isSnapshotUploading}
+              className="inline-flex items-center gap-1.5 rounded-md bg-[#FFFFFF] hover:bg-[#FDECEF] border border-[#F3D1D7] text-[#9F1239] text-[12px] font-medium px-3 py-1.5 cursor-pointer disabled:opacity-55"
+            >
+              <CloudUpload className="w-3.5 h-3.5" />
+              {isSnapshotUploading ? "Saving..." : "Sync S3 Snapshot"}
+            </button>
+          </div>
+        </div>
+
+        {/* Active Breaches List */}
+        {thresholdBreaches.length > 0 ? (
+          <div className="flex flex-wrap gap-2">
+            {thresholdBreaches.map((item) => (
+              <span
+                key={`${item.location_id}-${item.product_id}`}
+                className={`inline-flex items-center gap-1.5 rounded-md border px-2.5 py-1 text-[11.5px] tabular-nums ${
+                  item.risk_level === "High"
+                    ? "bg-[#FFF1F2] border-[#FDA4AF] text-[#9F1239]"
+                    : "bg-[#FFF7F8] border-[#F3D1D7] text-[#4C0519]"
+                }`}
+              >
+                <span className="font-semibold">{item.location_id}</span>
+                <span className="text-[#7F5560]">·</span>
+                <span>{formatProductName(item.product_id)}</span>
+                <span
+                  className={`font-semibold ${
+                    item.risk_level === "High" ? "text-[#E11D48]" : "text-[#9F1239]"
+                  }`}
+                >
+                  {item.risk_level} ({item.shortage_gap.toFixed(0)} u gap)
+                </span>
+              </span>
+            ))}
+          </div>
+        ) : (
+          <p className="text-[12px] text-[#7F5560]">
+            No shortage threshold breaches detected under current scenario parameters.
+          </p>
+        )}
+
+        {/* Latest Backend Alert Response */}
+        {lastAlertResponse && (
+          <div
+            role="status"
+            aria-live="polite"
+            className="rounded-md border border-[#F3D1D7] bg-[#FFF7F8] p-3 text-[12px] space-y-1"
+          >
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <span className="font-semibold text-[#4C0519]">
+                Latest Alert Response
+              </span>
+              <span
+                className={`font-mono text-[10.5px] uppercase px-2 py-0.5 rounded border ${
+                  lastAlertResponse.mode === "aws_sns"
+                    ? "bg-[#9F1239] text-[#FFFFFF] border-[#9F1239]"
+                    : "bg-[#FDECEF] text-[#9F1239] border-[#F3D1D7]"
+                }`}
+              >
+                {lastAlertResponse.mode === "aws_sns"
+                  ? "LIVE AWS SNS"
+                  : "SIMULATED (LOCAL)"}
+              </span>
+            </div>
+            <p className="text-[#4C0519]">{lastAlertResponse.message}</p>
+            {lastAlertResponse.reason && (
+              <p className="text-[11px] text-[#7F5560]">
+                Detail: {lastAlertResponse.reason}
+              </p>
+            )}
+          </div>
+        )}
+
+        {lastSnapshotResponse && (
+          <div className="rounded-md border border-[#F3D1D7] bg-[#FFF7F8] px-3 py-2 text-[11.5px] text-[#4C0519] flex flex-wrap items-center justify-between gap-2">
+            <span>{lastSnapshotResponse.message}</span>
+            <span className="font-mono text-[10.5px] uppercase px-2 py-0.5 rounded bg-[#FDECEF] text-[#9F1239] border border-[#F3D1D7]">
+              {lastSnapshotResponse.mode}
+            </span>
+          </div>
+        )}
       </div>
 
       {/* Collapsible Scenario JSON Snapshot Viewer */}
@@ -245,7 +476,7 @@ export function ApprovalAuditTab({
               Scenario JSON Snapshot Viewer
             </div>
             <div className="text-[11.5px] text-[#7F5560]">
-              Read-only active scenario &amp; operational parameter payload
+              Read-only active scenario, optimization &amp; approval audit payload
             </div>
           </div>
           <span className="inline-flex items-center gap-1 text-[12px] font-medium text-[#9F1239]">

@@ -9,7 +9,14 @@ import json
 from pathlib import Path
 import numpy as np
 import pandas as pd
-from sklearn.metrics import mean_absolute_error, mean_squared_error, r2_score
+from sklearn.metrics import (
+    accuracy_score,
+    confusion_matrix,
+    mean_absolute_error,
+    mean_squared_error,
+    precision_recall_fscore_support,
+    r2_score,
+)
 import xgboost as xgb
 
 
@@ -42,12 +49,82 @@ CATEGORY_MAPS = {
 }
 
 
+RISK_LABELS = ["Low", "Medium", "High"]
+
+
 def compute_metrics(y_true: np.ndarray, y_pred: np.ndarray) -> dict[str, float]:
     """Compute MAE, RMSE, and R2 regression metrics."""
     mae = float(mean_absolute_error(y_true, y_pred))
     rmse = float(np.sqrt(mean_squared_error(y_true, y_pred)))
     r2 = float(r2_score(y_true, y_pred))
     return {"mae": round(mae, 4), "rmse": round(rmse, 4), "r2": round(r2, 4)}
+
+
+def classify_risk_level(forecast_demand: float, available_stock: float) -> str:
+    """Derive Low / Medium / High stockout risk level from shortage gap ratio."""
+    shortage_gap = max(0.0, forecast_demand - available_stock)
+    if shortage_gap <= 0.0:
+        return "Low"
+    shortage_ratio = shortage_gap / max(forecast_demand, 1.0)
+    if shortage_ratio <= 0.22:
+        return "Medium"
+    return "High"
+
+
+def compute_classification_metrics(
+    y_true_labels: list[str], y_pred_labels: list[str]
+) -> dict[str, object]:
+    """Compute precision, recall, F1-score, accuracy, and confusion matrix."""
+    precision, recall, f1, support = precision_recall_fscore_support(
+        y_true_labels, y_pred_labels, labels=RISK_LABELS, zero_division=0
+    )
+    macro_p, macro_r, macro_f1, _ = precision_recall_fscore_support(
+        y_true_labels, y_pred_labels, average="macro", zero_division=0
+    )
+    weighted_p, weighted_r, weighted_f1, _ = precision_recall_fscore_support(
+        y_true_labels, y_pred_labels, average="weighted", zero_division=0
+    )
+    cm = confusion_matrix(y_true_labels, y_pred_labels, labels=RISK_LABELS)
+    return {
+        "labels": RISK_LABELS,
+        "accuracy": round(float(accuracy_score(y_true_labels, y_pred_labels)), 4),
+        "macro_precision": round(float(macro_p), 4),
+        "macro_recall": round(float(macro_r), 4),
+        "macro_f1": round(float(macro_f1), 4),
+        "weighted_f1": round(float(weighted_f1), 4),
+        "per_class": {
+            label: {
+                "precision": round(float(p), 4),
+                "recall": round(float(r), 4),
+                "f1": round(float(f), 4),
+                "support": int(s),
+            }
+            for label, p, r, f, s in zip(RISK_LABELS, precision, recall, f1, support)
+        },
+        "confusion_matrix": cm.tolist(),
+    }
+
+
+def compute_treeshap_summary(
+    model: xgb.XGBRegressor, X_test: np.ndarray, test_preds: np.ndarray
+) -> dict[str, float]:
+    """Compute mean absolute TreeSHAP contribution per feature on holdout test set."""
+    booster = model.get_booster()
+    contribs = booster.predict(
+        xgb.DMatrix(X_test),
+        pred_contribs=True,
+        iteration_range=(0, int(model.best_iteration) + 1),
+    )
+    max_diff = float(np.max(np.abs(contribs.sum(axis=1) - test_preds)))
+    if max_diff > 1e-2:
+        raise AssertionError(f"TreeSHAP additivity check failed: max_diff={max_diff}")
+    mean_abs_shap = np.mean(np.abs(contribs[:, :-1]), axis=0)
+    return {
+        feat: round(float(val), 4)
+        for feat, val in sorted(
+            zip(FEATURE_ORDER, mean_abs_shap), key=lambda kv: kv[1], reverse=True
+        )
+    }
 
 
 def encode_features(df: pd.DataFrame) -> np.ndarray:
@@ -110,16 +187,27 @@ def main() -> None:
         raise FileNotFoundError(f"Training dataset not found at {data_path}")
 
     df = pd.read_csv(data_path)
+    n = len(df)
     if "timestamp" in df.columns:
         assert df["timestamp"].is_monotonic_increasing, "Dataset must be chronologically ordered."
+        unique_ts = df["timestamp"].drop_duplicates().reset_index(drop=True)
+        n_ts = len(unique_ts)
+        train_ts_cutoff = unique_ts.iloc[int(0.70 * n_ts) - 1]
+        val_ts_cutoff = unique_ts.iloc[int(0.85 * n_ts) - 1]
+        train_df = df[df["timestamp"] <= train_ts_cutoff].reset_index(drop=True)
+        val_df = df[(df["timestamp"] > train_ts_cutoff) & (df["timestamp"] <= val_ts_cutoff)].reset_index(drop=True)
+        test_df = df[df["timestamp"] > val_ts_cutoff].reset_index(drop=True)
+        assert train_df["timestamp"].max() < val_df["timestamp"].min()
+        assert val_df["timestamp"].max() < test_df["timestamp"].min()
+    else:
+        train_end = int(0.70 * n)
+        val_end = int(0.85 * n)
+        train_df = df.iloc[:train_end].reset_index(drop=True)
+        val_df = df.iloc[train_end:val_end].reset_index(drop=True)
+        test_df = df.iloc[val_end:].reset_index(drop=True)
 
-    n = len(df)
-    train_end = int(0.70 * n)
-    val_end = int(0.85 * n)
-
-    train_df = df.iloc[:train_end].reset_index(drop=True)
-    val_df = df.iloc[train_end:val_end].reset_index(drop=True)
-    test_df = df.iloc[val_end:].reset_index(drop=True)
+    train_end = len(train_df)
+    val_end = len(train_df) + len(val_df)
 
     X_train = encode_features(train_df)
     y_train = train_df["forecast_demand"].to_numpy(dtype=float)
@@ -164,9 +252,18 @@ def main() -> None:
     xgb_test_metrics = compute_metrics(y_test, test_preds)
     baseline_test_metrics = compute_metrics(y_test, baseline_test_preds)
 
+    # Derive stockout-risk classification metrics on holdout test set
+    y_true_risk = test_df["risk_level"].astype(str).tolist()
+    y_pred_risk = [
+        classify_risk_level(max(1.0, float(pred)), float(stock))
+        for pred, stock in zip(test_preds, test_df["available_stock"])
+    ]
+    risk_classification_metrics = compute_classification_metrics(y_true_risk, y_pred_risk)
+    treeshap_importance = compute_treeshap_summary(model, X_test, test_preds)
+
     uncertainty_std = float(np.std(y_val - val_preds, ddof=1))
 
-    print("=== WinterSignal Chronological Split ===")
+    print("=== WinterSignal Chronological Split (Zero Timestamp Overlap) ===")
     print(f"Train rows : {len(train_df):,} (0 .. {train_end - 1})")
     print(f"Val rows   : {len(val_df):,} ({train_end} .. {val_end - 1})")
     print(f"Test rows  : {len(test_df):,} ({val_end} .. {n - 1})")
@@ -180,6 +277,11 @@ def main() -> None:
     print(
         f"WinterSignal XGB   -> MAE: {xgb_test_metrics['mae']:.4f}, "
         f"RMSE: {xgb_test_metrics['rmse']:.4f}, R2: {xgb_test_metrics['r2']:.4f}"
+    )
+    print(
+        f"Risk Class (Holdout) -> Accuracy: {risk_classification_metrics['accuracy']:.4f}, "
+        f"Macro F1: {risk_classification_metrics['macro_f1']:.4f}, "
+        f"Weighted F1: {risk_classification_metrics['weighted_f1']:.4f}"
     )
 
     if xgb_test_metrics["rmse"] >= baseline_test_metrics["rmse"]:
@@ -198,11 +300,15 @@ def main() -> None:
         "feature_order": FEATURE_ORDER,
         "category_maps": CATEGORY_MAPS,
         "split": {
-            "method": "chronological_70_15_15",
+            "method": "chronological_70_15_15_by_timestamp",
             "total_rows": n,
             "train_rows": len(train_df),
             "val_rows": len(val_df),
             "test_rows": len(test_df),
+            "train_end_ts": str(train_df["timestamp"].max()) if "timestamp" in train_df.columns else None,
+            "val_start_ts": str(val_df["timestamp"].min()) if "timestamp" in val_df.columns else None,
+            "val_end_ts": str(val_df["timestamp"].max()) if "timestamp" in val_df.columns else None,
+            "test_start_ts": str(test_df["timestamp"].min()) if "timestamp" in test_df.columns else None,
         },
         "best_iteration": int(model.best_iteration),
         "uncertainty_std": round(uncertainty_std, 4),
@@ -213,6 +319,8 @@ def main() -> None:
             "baseline": baseline_test_metrics,
             "xgboost": xgb_test_metrics,
         },
+        "risk_classification_test_metrics": risk_classification_metrics,
+        "treeshap_mean_abs_importance": treeshap_importance,
         "monotonicity_check": monotonicity_check,
         "risk_thresholds": {
             "medium_shortage_ratio_gt": 0.0,

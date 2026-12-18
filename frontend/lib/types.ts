@@ -1,11 +1,25 @@
 export type RiskLevel = "Low" | "Medium" | "High";
 export type PriorityLevel = "High" | "Medium" | "Low";
+export type ApprovalStatus = "pending" | "approved" | "rejected";
 
 export interface HealthResponse {
   status: string;
   model_loaded: boolean;
   model_version: string;
   data_source: string;
+  optimizer_engine?: string;
+  aws_sns_ready?: boolean;
+  aws_s3_ready?: boolean;
+}
+
+export interface AwsStatusResponse {
+  data_source: string;
+  region: string;
+  credentials_configured: boolean;
+  sns_topic_configured: boolean;
+  sns_ready: boolean;
+  s3_bucket_configured: boolean;
+  s3_ready: boolean;
 }
 
 export interface WarehouseRoute {
@@ -73,6 +87,14 @@ export interface ScenarioData {
   route_constraints: ScenarioRouteConstraints;
 }
 
+export interface FeatureContribution {
+  feature: string;
+  label: string;
+  feature_value: number;
+  shap_value: number;
+  direction: "increases_demand" | "decreases_demand" | "neutral";
+}
+
 export interface RiskEstimateItem {
   location_id: string;
   product_id: string;
@@ -82,12 +104,14 @@ export interface RiskEstimateItem {
   risk_score: number;
   risk_level: RiskLevel;
   main_factors: string[];
+  feature_contributions?: FeatureContribution[];
 }
 
 export interface RiskEstimateResponse {
   data_source: string;
   model_version: string;
   uncertainty_std: number;
+  explainability_method?: string;
   estimates: RiskEstimateItem[];
   summary: {
     locations_evaluated: number;
@@ -107,21 +131,64 @@ export interface AllocationItem {
   estimated_cost: number;
 }
 
+export interface VehicleUtilizationItem {
+  vehicle_id: string;
+  home_warehouse: string;
+  allocated_units: number;
+  effective_capacity: number;
+  utilization_pct: number;
+  winter_equipped: boolean;
+}
+
+export interface ObjectiveBreakdown {
+  weighted_unmet_penalty: number;
+  delivery_cost: number;
+  delivery_time_penalty: number;
+  service_imbalance_penalty: number;
+}
+
 export interface OptimizePlanResponse {
   solver_status: string;
+  solver_engine?: string;
+  proven_optimal?: boolean;
   data_source: string;
   allocations: AllocationItem[];
   unmet_demand: Record<string, number>;
   total_allocated_units: number;
   total_estimated_cost: number;
+  total_transit_unit_hours?: number;
+  weighted_unmet_demand?: number;
+  demand_coverage_pct?: number;
   vehicles_used: string[];
+  vehicle_utilization?: VehicleUtilizationItem[];
+  objective_value?: number;
+  objective_weights?: Record<string, number>;
+  objective_breakdown?: ObjectiveBreakdown;
+  binding_constraints?: string[];
   notes: string;
 }
 
 export interface AlertTestResponse {
   status: string;
+  mode: string;
+  sns_configured: boolean;
+  credentials_configured: boolean;
+  message_id?: string | null;
+  timestamp: string;
   message: string;
+  reason?: string | null;
   data_source: string;
+  alert_payload?: Record<string, unknown>;
+}
+
+export interface SnapshotUploadResponse {
+  status: string;
+  mode: string;
+  s3_configured: boolean;
+  credentials_configured: boolean;
+  s3_key: string;
+  timestamp: string;
+  message: string;
 }
 
 export interface WhatIfControls {
@@ -130,6 +197,9 @@ export interface WhatIfControls {
   vehicle_capacity_factor: number;
   route_disruption_active: boolean;
   temperature_c: number;
+  warehouse_stock_factor: number;
+  location_demand_factor: number;
+  closed_routes: string[];
 }
 
 export interface TownRollup {
@@ -141,4 +211,13 @@ export interface TownRollup {
   risk_score: number;
   risk_level: RiskLevel;
   main_factors: string[];
+  feature_contributions: FeatureContribution[];
+}
+
+export interface SimulationBaseline {
+  demand_coverage_pct: number;
+  total_forecast_demand: number;
+  total_allocated_units: number;
+  total_unmet_units: number;
+  total_estimated_cost: number;
 }
